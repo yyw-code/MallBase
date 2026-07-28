@@ -47,9 +47,11 @@ export namespace UpgradeApi {
 
   export interface ReleaseCandidate {
     channel: 'stable';
+    components: Array<'admin' | 'agent' | 'client' | 'php' | 'vendor'>;
     from_version: string;
-    package_kind: 'full' | 'patch';
     released_at?: string;
+    requires_database_backup: boolean;
+    requires_php_restart: boolean;
     summary: string;
     version: string;
   }

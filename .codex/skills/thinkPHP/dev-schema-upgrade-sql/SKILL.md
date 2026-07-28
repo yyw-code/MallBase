@@ -38,9 +38,17 @@ description: MallBase 数据库真相源、正式字段与升级 SQL 规则；�
 
 `backend/app/service/upgrade/SimpleSqlMigrationService.php` 执行发布流程已经暂存到升级根目录的迁移：
 
-- 运行时路径必须是 `upgrade/staging/<jobId>/migrations/<migrationId>.sql` 对应的 `migrations/<migrationId>.sql`。
-- 服务校验 migration ID、版本、SHA-256，并在 `upgrade/run/simple-migrations.json` 记录语句级检查点。
+- 每个迁移必须同时提供 `migrations/<migrationId>/up.sql` 和
+  `migrations/<migrationId>/down.sql`，运行时路径分别位于
+  `upgrade/staging/<jobId>/migrations/<migrationId>/`。
+- Agent 逐条传入 `migration_id`、版本及 up/down 描述；每个描述都精确包含
+  `path`、`staging_path`、SHA-256 和文件大小。不保留旧的单 SQL 兼容入口。
+- 服务在执行正向 SQL 前先完整校验 up/down 两个文件，并在
+  `upgrade/run/simple-migrations.json` 记录正向语句级检查点。
+- 当前自动数据库回滚恢复升级前的 `database.sql` 快照，不执行 down SQL；
+  down 文件是签名发布包中的可逆性审查证据，不能替代数据库快照。
 - 多条语句用独占行 `-- mallbase:statement-breakpoint` 分隔；每段只能是一条 SQL。
+- `up.sql`、`down.sql` 单文件不得超过 16 MiB；Platform、Agent 与 PHP 必须使用同一上限。
 - 不在迁移文件中使用 `DELIMITER`、`SOURCE`、`LOAD DATA LOCAL` 或自行控制 `BEGIN/COMMIT/ROLLBACK/AUTOCOMMIT`。
 - 迁移语句仍应可安全重试，不能依赖本地 `backend/install/data/upgrade/` 被发布系统自动发现。
 
@@ -52,4 +60,5 @@ description: MallBase 数据库真相源、正式字段与升级 SQL 规则；�
 - [ ] 请求链路没有运行时字段探测或静默丢字段。
 - [ ] 已有库 SQL 确实来自用户明确要求。
 - [ ] 本地手工 SQL 与发布迁移的来源、路径和提交边界没有混用。
+- [ ] 发布迁移同时存在 up/down，且两个描述的路径、摘要和大小都经过校验。
 - [ ] SQL 已在目标 MySQL 版本验证语法与幂等性。

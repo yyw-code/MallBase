@@ -18,6 +18,12 @@ final class PlatformReleaseCatalogService
 {
     private const APP_CODE = 'mallbase';
 
+    private const STORAGE_LAYOUT_VERSION = 1;
+
+    private const COMPONENT_ORDER = ['php', 'admin', 'client', 'vendor', 'agent'];
+
+    private const PHP_RESTART_COMPONENTS = ['php', 'vendor', 'agent'];
+
     /** stdout 包含唯一的终止换行。 */
     private const MAXIMUM_STDOUT_BYTES = 262_144;
 
@@ -42,7 +48,8 @@ final class PlatformReleaseCatalogService
      *   current_version:string,
      *   releases:list<array{
      *     version:string,from_version:string,channel:string,summary:string,
-     *     package_kind:string,released_at:string
+     *     components:list<string>,requires_php_restart:bool,
+     *     requires_database_backup:bool,released_at:string
      *   }>
      * }
      */
@@ -129,7 +136,7 @@ final class PlatformReleaseCatalogService
         ];
     }
 
-    /** @return array<string, string>|null */
+    /** @return array<string, mixed>|null */
     private function candidate(mixed $release, string $currentVersion): ?array
     {
         if (!$this->exactObject($release, [
@@ -162,14 +169,19 @@ final class PlatformReleaseCatalogService
             $notes[] = $note;
         }
 
-        $hasDirectFull = false;
+        $selectedPackage = null;
         foreach ($release['packages'] as $package) {
-            if ($this->isDirectFullPackage($package, $currentVersion)) {
-                $hasDirectFull = true;
+            $directPackage = $this->directPackage($package, $currentVersion);
+            if ($directPackage === null) {
+                continue;
             }
+            if ($selectedPackage !== null) {
+                $this->fail();
+            }
+            $selectedPackage = $directPackage;
         }
         if ($release['channel'] !== 'stable' || $this->compareVersions($version, $currentVersion) <= 0
-            || !$hasDirectFull) {
+            || $selectedPackage === null) {
             return null;
         }
         $summary = implode('；', $notes);
@@ -182,52 +194,73 @@ final class PlatformReleaseCatalogService
             'from_version' => $currentVersion,
             'channel' => 'stable',
             'summary' => $summary,
-            'package_kind' => 'full',
+            'components' => $selectedPackage['components'],
+            'requires_php_restart' => $selectedPackage['requires_php_restart'],
+            'requires_database_backup' => $selectedPackage['requires_database_backup'],
             'released_at' => $releasedAt,
         ];
     }
 
-    private function isDirectFullPackage(mixed $package, string $currentVersion): bool
+    /**
+     * @return array{
+     *   components:list<string>,requires_php_restart:bool,
+     *   requires_database_backup:bool
+     * }|null
+     */
+    private function directPackage(mixed $package, string $currentVersion): ?array
     {
         if (!is_array($package) || array_is_list($package)) {
             $this->fail();
         }
         $required = [
-            'from_version', 'package_kind', 'from_storage_layout_version', 'to_storage_layout_version',
-            'signing_key_id', 'package_sha256', 'package_size_bytes',
+            'from_version', 'from_storage_layout_version', 'package_sha256', 'package_size_bytes',
+            'components', 'requires_php_restart', 'requires_database_backup',
         ];
-        $allowed = [...$required, 'required_bootstrap_version'];
         $keys = array_keys($package);
         sort($keys);
         $sortedRequired = $required;
         sort($sortedRequired);
-        $sortedAllowed = $allowed;
-        sort($sortedAllowed);
-        if ($keys !== $sortedRequired && $keys !== $sortedAllowed) {
+        if ($keys !== $sortedRequired) {
             $this->fail();
         }
 
         $fromLayout = $package['from_storage_layout_version'];
-        $toLayout = $package['to_storage_layout_version'];
-        $bootstrap = $package['required_bootstrap_version'] ?? null;
+        $components = $package['components'];
         if (!$this->validVersion($package['from_version'])
-            || !in_array($package['package_kind'], ['full', 'patch'], true)
             || !is_int($fromLayout) || $fromLayout < 0 || $fromLayout > 1_000_000
-            || !is_int($toLayout) || $toLayout < $fromLayout || $toLayout > 1_000_000
-            || $bootstrap !== null && !$this->validVersion($bootstrap)
-            || !is_string($package['signing_key_id']) || $package['signing_key_id'] === ''
-            || strlen($package['signing_key_id']) > 128
             || !is_string($package['package_sha256'])
             || preg_match('/^[0-9a-f]{64}$/D', $package['package_sha256']) !== 1
-            || !is_int($package['package_size_bytes']) || $package['package_size_bytes'] < 1) {
+            || !is_int($package['package_size_bytes']) || $package['package_size_bytes'] < 1
+            || !is_array($components) || !array_is_list($components)
+            || !is_bool($package['requires_php_restart'])
+            || !is_bool($package['requires_database_backup'])) {
+            $this->fail();
+        }
+        foreach ($components as $component) {
+            if (!is_string($component) || !in_array($component, self::COMPONENT_ORDER, true)) {
+                $this->fail();
+            }
+        }
+        $expectedComponents = array_values(array_filter(
+            self::COMPONENT_ORDER,
+            static fn(string $component): bool => in_array($component, $components, true),
+        ));
+        $expectedPhpRestart = array_intersect($components, self::PHP_RESTART_COMPONENTS) !== [];
+        if ($components === [] || $components !== $expectedComponents
+            || $package['requires_php_restart'] !== $expectedPhpRestart) {
             $this->fail();
         }
 
-        return $package['package_kind'] === 'full'
-            && $package['from_version'] === $currentVersion
-            && $fromLayout === 1
-            && $toLayout === 1
-            && $bootstrap === null;
+        if ($package['from_version'] !== $currentVersion
+            || $fromLayout !== self::STORAGE_LAYOUT_VERSION) {
+            return null;
+        }
+
+        return [
+            'components' => $components,
+            'requires_php_restart' => $package['requires_php_restart'],
+            'requires_database_backup' => $package['requires_database_backup'],
+        ];
     }
 
     private function defaultBinaryPath(): ?string

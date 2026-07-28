@@ -91,7 +91,6 @@ const catalogAlert = computed(() => {
 });
 const releaseColumns = [
   { key: 'version', title: '版本', width: 180 },
-  { key: 'type', title: '类型', width: 110 },
   {
     dataIndex: 'released_at',
     key: 'released_at',
@@ -99,7 +98,7 @@ const releaseColumns = [
     width: 160,
   },
   { dataIndex: 'summary', key: 'summary', title: '更新摘要' },
-  { key: 'compatibility', title: '版本状态', width: 140 },
+  { key: 'compatibility', title: '执行要求', width: 220 },
   { key: 'operation', title: '操作', width: 230 },
 ];
 
@@ -132,12 +131,32 @@ function statusColor(status: UpgradeApi.Status): string {
   return statusMeta[status]?.color || 'default';
 }
 
-function packageKindLabel(kind: UpgradeApi.ReleaseCandidate['package_kind']) {
-  return kind === 'patch' ? '增量包' : '完整包';
+function componentLabel(
+  component: UpgradeApi.ReleaseCandidate['components'][number],
+) {
+  const labels: Record<
+    UpgradeApi.ReleaseCandidate['components'][number],
+    string
+  > = {
+    admin: '后台',
+    agent: '升级程序',
+    client: 'H5',
+    php: 'PHP',
+    vendor: 'PHP 依赖',
+  };
+  return labels[component];
 }
 
-function channelLabel(channel: UpgradeApi.ReleaseCandidate['channel']) {
-  return channel === 'stable' ? '稳定版' : channel;
+function componentSummary(
+  components: UpgradeApi.ReleaseCandidate['components'],
+) {
+  return components.length > 0
+    ? components.map((component) => componentLabel(component)).join('、')
+    : '仅数据库迁移';
+}
+
+function yesNo(value: boolean) {
+  return value ? '需要' : '不需要';
 }
 
 function formatTime(timestamp: number): string {
@@ -426,14 +445,27 @@ onMounted(refreshAll);
                 </a-tag>
               </a-space>
             </template>
-            <template v-else-if="column.key === 'type'">
-              {{ channelLabel(record.channel) }}
-            </template>
             <template v-else-if="column.key === 'released_at'">
               {{ formatReleaseDate(record.released_at) }}
             </template>
             <template v-else-if="column.key === 'compatibility'">
-              <a-tag color="blue">平台候选</a-tag>
+              <a-space :size="4" wrap>
+                <a-tag v-if="record.requires_php_restart" color="orange">
+                  重启 PHP
+                </a-tag>
+                <a-tag v-if="record.requires_database_backup" color="purple">
+                  备份数据库
+                </a-tag>
+                <a-tag
+                  v-if="
+                    !record.requires_php_restart &&
+                    !record.requires_database_backup
+                  "
+                  color="green"
+                >
+                  无额外操作
+                </a-tag>
+              </a-space>
             </template>
             <template v-else-if="column.key === 'operation'">
               <a-space :size="4">
@@ -519,11 +551,15 @@ onMounted(refreshAll);
         <a-descriptions-item label="来源版本">
           v{{ selectedRelease.from_version }}
         </a-descriptions-item>
-        <a-descriptions-item label="升级包类型">
-          {{ packageKindLabel(selectedRelease.package_kind) }}
+        <a-descriptions-item label="发布类型"> 稳定版 </a-descriptions-item>
+        <a-descriptions-item label="更新组件">
+          {{ componentSummary(selectedRelease.components) }}
         </a-descriptions-item>
-        <a-descriptions-item label="发布类型">
-          {{ channelLabel(selectedRelease.channel) }}
+        <a-descriptions-item label="PHP 重启">
+          {{ yesNo(selectedRelease.requires_php_restart) }}
+        </a-descriptions-item>
+        <a-descriptions-item label="数据库备份">
+          {{ yesNo(selectedRelease.requires_database_backup) }}
         </a-descriptions-item>
         <a-descriptions-item label="更新摘要">
           {{ selectedRelease.summary }}

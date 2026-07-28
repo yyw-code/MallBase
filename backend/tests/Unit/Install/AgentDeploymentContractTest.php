@@ -283,7 +283,7 @@ final class AgentDeploymentContractTest extends TestCase
         self::assertStringContainsString('刚完整解压、尚未在线升级', $documentation);
         self::assertStringContainsString('不能作为已运行实例的重复 health check', $documentation);
         self::assertStringContainsString('bootstrap-only', $documentation);
-        self::assertStringContainsString('完整解压到空的新目录', $documentation);
+        self::assertStringContainsString('解压到空的新目录', $documentation);
         self::assertStringContainsString('不允许运行时刷新这张表或维护第二套 inventory', $documentation);
         self::assertStringContainsString('Agent 和 systemd', $documentation);
         self::assertStringContainsString('TOCTOU', $documentation);
@@ -421,11 +421,15 @@ final class AgentDeploymentContractTest extends TestCase
         self::assertStringContainsString('upgrade/bin/mallbase-agent-linux-arm64', $documentation);
         self::assertStringContainsString('Agent 运行时不读取 `agent.artifacts[]`', $documentation);
         self::assertStringContainsString('不包含 `upgrade/bin/active/`', $documentation);
-        self::assertStringContainsString('一次性离线引导', $documentation);
-        self::assertStringContainsString('旧 Agent', $documentation);
-        self::assertStringContainsString('拒绝 `upgrade/**`', $documentation);
-        self::assertStringContainsString('没有 Agent 自更新步骤', $documentation);
-        self::assertStringContainsString('不能作为 bridge', $documentation);
+        self::assertStringContainsString(
+            '`v1.0.0` 完整安装包必须携带采用正式 schema 1 协议的 Agent',
+            $documentation,
+        );
+        self::assertStringContainsString('尚无已发布的旧 Agent', $documentation);
+        self::assertStringContainsString(
+            '不维护离线桥接、旧协议兼容或完整包在线回退',
+            $documentation,
+        );
         self::assertStringContainsString('当前进程继续完成任务并退出', $documentation);
         self::assertStringContainsString('下一次 systemd 任务', $documentation);
         self::assertStringContainsString(

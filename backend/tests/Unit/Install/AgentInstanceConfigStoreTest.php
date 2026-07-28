@@ -71,29 +71,26 @@ final class AgentInstanceConfigStoreTest extends TestCase
         self::assertArrayNotHasKey('platform_base_url', $instance);
     }
 
-    public function testLegacyInstanceDocumentLoadsAndConvergesOnNextWrite(): void
+    public function testLegacyInstanceDocumentsAreRejected(): void
     {
-        $legacy = $this->confirmedDocument();
-        $legacy['schema_version'] = 2;
-        $legacy = array_slice($legacy, 0, 3, true)
-            + ['upgrade_namespace_id' => 'mbs_legacy']
-            + array_slice($legacy, 3, 2, true)
-            + ['session_derivation_key' => rtrim(strtr(base64_encode(str_repeat('k', 32)), '+/', '-_'), '=')]
-            + array_slice($legacy, 5, null, true);
-        $this->files->writeJson('instance', (object) $legacy);
+        $legacyV1 = $this->confirmedDocument()
+            + [
+                'platform_base_url' => 'https://legacy-platform.invalid',
+                'upgrade_namespace_id' => 'mbs_legacy',
+            ];
+        $legacyV2 = $legacyV1
+            + ['session_derivation_key' => rtrim(strtr(base64_encode(str_repeat('k', 32)), '+/', '-_'), '=')];
+        $legacyV2['schema_version'] = 2;
 
-        $loaded = $this->store()->load();
-        self::assertIsArray($loaded);
-        self::assertSame(1, $loaded['schema_version']);
-        self::assertArrayNotHasKey('upgrade_namespace_id', $loaded);
-        self::assertArrayNotHasKey('session_derivation_key', $loaded);
-
-        $reservation = $this->store()->reserveReportWindow('backend_php', 1001, 60);
-        self::assertNotNull($reservation);
-        $persisted = json_decode((string) file_get_contents($this->root . '/config/instance.json'), true);
-        self::assertArrayNotHasKey('upgrade_namespace_id', $persisted);
-        self::assertArrayNotHasKey('session_derivation_key', $persisted);
-        self::assertArrayNotHasKey('platform_base_url', $persisted);
+        foreach ([$legacyV1, $legacyV2] as $legacy) {
+            $this->files->writeJson('instance', (object) $legacy);
+            try {
+                $this->store()->load();
+                self::fail('legacy instance document was accepted');
+            } catch (\RuntimeException $exception) {
+                self::assertSame('INSTANCE_INVALID', $exception->getMessage());
+            }
+        }
     }
 
     public function testActivationAndReportStateMachinesRemainAvailable(): void
@@ -132,7 +129,6 @@ final class AgentInstanceConfigStoreTest extends TestCase
         return [
             'schema_version' => 1,
             'revision' => 1,
-            'platform_base_url' => 'https://legacy-platform.invalid',
             'instance_id' => 'c6f83b5e-aadc-4a65-9c71-79a64aa22e58',
             'token' => 'mbt_' . str_repeat('a', 32),
             'activation_secret' => '',

@@ -13,7 +13,7 @@ final class SimpleSqlMigrationServiceTest extends TestCase
 {
     private const JOB_ID = '11111111-1111-4111-8111-111111111111';
     private const OTHER_JOB_ID = '22222222-2222-4222-8222-222222222222';
-    private const MIGRATION_ID = '20260714_demo';
+    private const MIGRATION_ID = '202607140001';
 
     private string $root;
     private PDO $pdo;
@@ -44,25 +44,26 @@ final class SimpleSqlMigrationServiceTest extends TestCase
 
     public function testExecutesCheckpointedStatementsAndReplaysCompletedResult(): void
     {
-        $sql = "CREATE TABLE IF NOT EXISTS demo (id INTEGER PRIMARY KEY)\n"
+        $up = "CREATE TABLE IF NOT EXISTS demo (id INTEGER PRIMARY KEY)\n"
             . "-- mallbase:statement-breakpoint\n"
             . 'CREATE INDEX IF NOT EXISTS idx_demo_id ON demo(id)';
-        $this->writeMigration($sql);
+        $down = 'DROP TABLE IF EXISTS demo';
+        $this->writeMigrationPair($up, $down);
         $service = $this->service();
 
-        $first = $service->execute(
+        $first = $service->executePair(
             self::JOB_ID,
             self::MIGRATION_ID,
             '1.2.0',
-            'migrations/' . self::MIGRATION_ID . '.sql',
-            hash('sha256', $sql),
+            $this->descriptor('up', $up),
+            $this->descriptor('down', $down),
         );
-        $second = $service->execute(
+        $second = $service->executePair(
             self::JOB_ID,
             self::MIGRATION_ID,
             '1.2.0',
-            'migrations/' . self::MIGRATION_ID . '.sql',
-            hash('sha256', $sql),
+            $this->descriptor('up', $up),
+            $this->descriptor('down', $down),
         );
 
         self::assertSame($first, $second);
@@ -80,55 +81,107 @@ final class SimpleSqlMigrationServiceTest extends TestCase
         self::assertSame(1, (int) $this->pdo->query("SELECT COUNT(*) FROM sqlite_master WHERE name='demo'")->fetchColumn());
     }
 
-    public function testRejectsPathHashAndForbiddenStatementBeforeExecution(): void
+    public function testValidatesTheRollbackPairBeforeExecutingUpSql(): void
     {
-        $sql = 'CREATE TABLE forbidden (id INTEGER PRIMARY KEY)';
-        $this->writeMigration($sql);
+        $up = 'CREATE TABLE pair_demo (id INTEGER PRIMARY KEY)';
+        $down = 'DROP TABLE pair_demo';
+        $this->writeMigrationPair($up, $down);
         $service = $this->service();
 
-        $cases = [
-            ['migrations/other.sql', hash('sha256', $sql)],
-            ['migrations/' . self::MIGRATION_ID . '.sql', str_repeat('0', 64)],
-        ];
-        foreach ($cases as [$path, $hash]) {
-            $this->assertFailure(static fn() => $service->execute(
+        try {
+            $service->executePair(
                 self::JOB_ID,
                 self::MIGRATION_ID,
                 '1.2.0',
-                $path,
-                $hash,
+                $this->descriptor('up', $up),
+                [...$this->descriptor('down', $down), 'size' => strlen($down) + 1],
+            );
+            self::fail('invalid rollback descriptor was accepted');
+        } catch (RuntimeException $exception) {
+            self::assertSame('SIMPLE_MIGRATION_INPUT_INVALID', $exception->getMessage());
+        }
+        self::assertSame(
+            0,
+            (int) $this->pdo->query("SELECT COUNT(*) FROM sqlite_master WHERE name='pair_demo'")->fetchColumn(),
+        );
+
+        $result = $service->executePair(
+            self::JOB_ID,
+            self::MIGRATION_ID,
+            '1.2.0',
+            $this->descriptor('up', $up),
+            $this->descriptor('down', $down),
+        );
+
+        self::assertSame('completed', $result['state']);
+        self::assertSame(
+            1,
+            (int) $this->pdo->query("SELECT COUNT(*) FROM sqlite_master WHERE name='pair_demo'")->fetchColumn(),
+        );
+    }
+
+    public function testRejectsPathHashAndForbiddenStatementBeforeExecution(): void
+    {
+        $up = 'CREATE TABLE forbidden (id INTEGER PRIMARY KEY)';
+        $down = 'DROP TABLE forbidden';
+        $this->writeMigrationPair($up, $down);
+        $service = $this->service();
+
+        $invalidPath = $this->descriptor('up', $up);
+        $invalidPath['path'] = 'migrations/other/up.sql';
+        $invalidHash = $this->descriptor('up', $up);
+        $invalidHash['sha256'] = str_repeat('0', 64);
+        foreach ([$invalidPath, $invalidHash] as $descriptor) {
+            $this->assertFailure(fn() => $service->executePair(
+                self::JOB_ID,
+                self::MIGRATION_ID,
+                '1.2.0',
+                $descriptor,
+                $this->descriptor('down', $down),
             ));
         }
 
         $forbidden = 'BEGIN';
-        $this->writeMigration($forbidden);
-        $this->assertFailure(static fn() => $service->execute(
+        $this->writeMigrationPair($forbidden, $down);
+        $this->assertFailure(fn() => $service->executePair(
             self::JOB_ID,
             self::MIGRATION_ID,
             '1.2.0',
-            'migrations/' . self::MIGRATION_ID . '.sql',
-            hash('sha256', $forbidden),
+            $this->descriptor('up', $forbidden),
+            $this->descriptor('down', $down),
         ));
         self::assertSame(0, (int) $this->pdo->query("SELECT COUNT(*) FROM sqlite_master WHERE name='forbidden'")->fetchColumn());
     }
 
+    public function testRejectsMigrationIdentityOutsideTheReleaseContract(): void
+    {
+        $service = $this->service();
+
+        foreach (['demo', '0202607140001', '20260714001', '202607140001x'] as $migrationId) {
+            $this->assertFailure(fn() => $service->executePair(
+                self::JOB_ID,
+                $migrationId,
+                '1.2.0',
+                [],
+                [],
+            ));
+        }
+    }
+
     public function testForgetJobRemovesOnlyItsMigrationCheckpointsAndIsIdempotent(): void
     {
-        $sql = 'CREATE TABLE IF NOT EXISTS demo (id INTEGER PRIMARY KEY)';
-        $this->writeMigration($sql);
-        mkdir($this->root . '/staging/' . self::OTHER_JOB_ID . '/migrations', 0770, true);
-        file_put_contents(
-            $this->root . '/staging/' . self::OTHER_JOB_ID . '/migrations/' . self::MIGRATION_ID . '.sql',
-            $sql,
-        );
+        $up = 'CREATE TABLE IF NOT EXISTS demo (id INTEGER PRIMARY KEY)';
+        $down = 'DROP TABLE IF EXISTS demo';
+        $this->writeMigrationPair($up, $down);
+        $this->writeMigrationPair($up, $down, self::OTHER_JOB_ID);
         $service = $this->service();
         foreach ([self::JOB_ID, self::OTHER_JOB_ID] as $jobId) {
-            $service->execute(
+            $service->executePair(
                 $jobId,
                 self::MIGRATION_ID,
                 '1.2.0',
-                'migrations/' . self::MIGRATION_ID . '.sql',
-                hash('sha256', $sql),
+                $this->descriptor('up', $up, $jobId),
+                $this->descriptor('down', $down, $jobId),
             );
         }
 
@@ -149,12 +202,36 @@ final class SimpleSqlMigrationServiceTest extends TestCase
         return new SimpleSqlMigrationService($this->root, fn(): PDO => $this->pdo);
     }
 
-    private function writeMigration(string $sql): void
+    private function writeMigrationPair(
+        string $up,
+        string $down,
+        string $jobId = self::JOB_ID,
+    ): void
     {
-        file_put_contents(
-            $this->root . '/staging/' . self::JOB_ID . '/migrations/' . self::MIGRATION_ID . '.sql',
-            $sql,
-        );
+        $directory = $this->root . '/staging/' . $jobId
+            . '/migrations/' . self::MIGRATION_ID;
+        if (!is_dir($directory)) {
+            mkdir($directory, 0770, true);
+        }
+        file_put_contents($directory . '/up.sql', $up);
+        file_put_contents($directory . '/down.sql', $down);
+    }
+
+    /** @return array{path:string,staging_path:string,sha256:string,size:int} */
+    private function descriptor(
+        string $direction,
+        string $sql,
+        string $jobId = self::JOB_ID,
+    ): array
+    {
+        $path = 'migrations/' . self::MIGRATION_ID . '/' . $direction . '.sql';
+
+        return [
+            'path' => $path,
+            'staging_path' => 'upgrade/staging/' . $jobId . '/' . $path,
+            'sha256' => hash('sha256', $sql),
+            'size' => strlen($sql),
+        ];
     }
 
     private function assertFailure(callable $callback): void

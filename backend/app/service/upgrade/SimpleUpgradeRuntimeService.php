@@ -72,20 +72,21 @@ final readonly class SimpleUpgradeRuntimeService
     public function migrate(string $jobId, array $body): array
     {
         $this->requireJob($jobId);
-        $this->requireFields($body, ['migration_id', 'version', 'path', 'sha256']);
-        foreach (['migration_id', 'version', 'path', 'sha256'] as $field) {
-            if (!is_string($body[$field] ?? null)) {
-                $this->invalid();
-            }
+        $this->requireFields($body, ['migration_id', 'version', 'up', 'down']);
+        if (!is_string($body['migration_id'] ?? null)
+            || !is_string($body['version'] ?? null)
+            || !is_array($body['up'] ?? null) || array_is_list($body['up'])
+            || !is_array($body['down'] ?? null) || array_is_list($body['down'])) {
+            $this->invalid();
         }
         $this->requirePaused();
 
-        return $this->migrations->execute(
+        return $this->migrations->executePair(
             $jobId,
             $body['migration_id'],
             $body['version'],
-            $body['path'],
-            $body['sha256'],
+            $body['up'],
+            $body['down'],
         );
     }
 
@@ -132,10 +133,17 @@ final readonly class SimpleUpgradeRuntimeService
     /** @param array<string,mixed> $body @param list<string> $fields */
     private function requireFields(array $body, array $fields): void
     {
-        if (count($body) !== count($fields) || array_diff(array_keys($body), $fields) !== []
-            || array_diff($fields, array_keys($body)) !== []) {
+        if (!$this->hasFields($body, $fields)) {
             $this->invalid();
         }
+    }
+
+    /** @param array<string,mixed> $body @param list<string> $fields */
+    private function hasFields(array $body, array $fields): bool
+    {
+        return count($body) === count($fields)
+            && array_diff(array_keys($body), $fields) === []
+            && array_diff($fields, array_keys($body)) === [];
     }
 
     private function action(mixed $value): bool

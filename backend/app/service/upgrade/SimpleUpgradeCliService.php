@@ -48,7 +48,10 @@ final readonly class SimpleUpgradeCliService
             }
             $operation = $request['operation'];
             $jobId = $request['job_id'];
-            $payload = get_object_vars($object->payload);
+            $payload = $request['payload'];
+            if (!is_array($payload)) {
+                throw new RuntimeException('SIMPLE_UPGRADE_INPUT_INVALID');
+            }
             $data = match ($operation) {
                 'pause' => $this->runtime->pause($jobId, $payload),
                 'backup_database' => $this->runtime->backup($jobId, $payload),

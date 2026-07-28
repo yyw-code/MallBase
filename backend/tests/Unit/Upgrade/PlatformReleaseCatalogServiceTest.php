@@ -13,16 +13,32 @@ final class PlatformReleaseCatalogServiceTest extends TestCase
 {
     private const BINARY = '/app/upgrade/bin/active/mallbase-agent';
 
-    public function testRunsFixedAgentCatalogCommandAndPreservesFullPackageFilteringAndSorting(): void
+    public function testRunsFixedAgentCatalogCommandAndReturnsSchemaOnePatchCandidates(): void
     {
         $calls = [];
         $responseBody = $this->catalogJson([
-            $this->release('1.1.0', [$this->package('1.0.0', 'full')], ['平台发布接入']),
-            $this->release('1.4.0', [$this->package('1.0.0', 'patch')], ['仅供旧 Agent 的 patch']),
-            $this->release('1.3.0', [$this->package('1.0.0', 'full', 2, 2)], ['布局不匹配']),
+            $this->release('1.4.0', [
+                $this->package(
+                    '1.0.0',
+                    components: ['php'],
+                    requiresPhpRestart: true,
+                ),
+            ], ['增量升级']),
+            $this->release('1.3.0', [
+                $this->package(
+                    '1.0.0',
+                    2,
+                    components: ['php'],
+                    requiresPhpRestart: true,
+                ),
+            ], ['布局不匹配']),
             $this->release('1.2.0', [
-                $this->package('1.0.0', 'patch'),
-                $this->package('1.0.0', 'full'),
+                $this->package(
+                    '1.0.0',
+                    components: ['admin', 'vendor'],
+                    requiresPhpRestart: true,
+                    requiresDatabaseBackup: false,
+                ),
             ], ['稳定性优化', '备份流程增强']),
         ]);
         $service = new PlatformReleaseCatalogService(
@@ -46,19 +62,23 @@ final class PlatformReleaseCatalogServiceTest extends TestCase
             'current_version' => '1.0.0',
             'releases' => [
                 [
+                    'version' => '1.4.0',
+                    'from_version' => '1.0.0',
+                    'channel' => 'stable',
+                    'summary' => '增量升级',
+                    'components' => ['php'],
+                    'requires_php_restart' => true,
+                    'requires_database_backup' => false,
+                    'released_at' => '2026-07-12T03:04:05Z',
+                ],
+                [
                     'version' => '1.2.0',
                     'from_version' => '1.0.0',
                     'channel' => 'stable',
                     'summary' => '稳定性优化；备份流程增强',
-                    'package_kind' => 'full',
-                    'released_at' => '2026-07-12T03:04:05Z',
-                ],
-                [
-                    'version' => '1.1.0',
-                    'from_version' => '1.0.0',
-                    'channel' => 'stable',
-                    'summary' => '平台发布接入',
-                    'package_kind' => 'full',
+                    'components' => ['admin', 'vendor'],
+                    'requires_php_restart' => true,
+                    'requires_database_backup' => false,
                     'released_at' => '2026-07-12T03:04:05Z',
                 ],
             ],
@@ -66,28 +86,80 @@ final class PlatformReleaseCatalogServiceTest extends TestCase
         self::assertSame([[[self::BINARY, 'catalog'], '', 10_000]], $calls);
     }
 
-    public function testReturnsAnEmptyCatalogWhenAgentReportsNoDirectFullTarget(): void
+    public function testReturnsAnEmptyCatalogWhenNoPackageCanReachTheCurrentLayout(): void
     {
-        $requiresBootstrap = $this->package('1.0.0', 'full');
-        $requiresBootstrap['required_bootstrap_version'] = '2.0.0';
         $service = $this->serviceReturning($this->catalogJson([
-            $this->release('1.1.0', [$this->package('1.0.0', 'patch')], ['legacy']),
-            $this->release('1.2.0', [$requiresBootstrap], ['需要 bootstrap']),
+            $this->release('1.1.0', [
+                $this->package(
+                    '1.0.0',
+                    2,
+                    components: ['php'],
+                    requiresPhpRestart: true,
+                ),
+            ], ['布局不匹配']),
+            $this->release('1.2.0', [
+                $this->package('0.9.0', components: ['client']),
+            ], ['来源版本不匹配']),
         ]));
 
         self::assertSame([], $service->getCatalog('1.0.0')['releases']);
     }
 
-    public function testAcceptsAFullPackageWhenRequiredBootstrapVersionIsOmitted(): void
+    public function testAcceptsTheMinimalPublicPackageContract(): void
     {
-        $package = $this->package('1.0.0', 'full');
-        unset($package['required_bootstrap_version']);
+        $package = $this->package('1.0.0', components: ['client']);
         $service = $this->serviceReturning($this->catalogJson([
-            $this->release('1.1.0', [$package], ['省略 bootstrap 要求']),
+            $this->release('1.1.0', [$package], ['客户端资源更新']),
         ]));
 
-        self::assertSame('1.1.0', $service->getCatalog('1.0.0')['releases'][0]['version']);
-        self::assertSame('full', $service->getCatalog('1.0.0')['releases'][0]['package_kind']);
+        $candidate = $service->getCatalog('1.0.0')['releases'][0];
+        self::assertSame('1.1.0', $candidate['version']);
+        self::assertSame(['client'], $candidate['components']);
+    }
+
+    public function testFailsClosedForUnsupportedOrIncompletePackageContracts(): void
+    {
+        $cases = [];
+        $unordered = $this->package(
+            '1.0.0',
+            components: ['vendor', 'admin'],
+            requiresPhpRestart: true,
+        );
+        $cases['unordered components'] = $unordered;
+        $internalFields = $this->package(
+            '1.0.0',
+            components: ['php'],
+            requiresPhpRestart: true,
+        );
+        $internalFields['schema_version'] = 1;
+        $internalFields['package_kind'] = 'patch';
+        $internalFields['to_storage_layout_version'] = 1;
+        $internalFields['signing_key_id'] = 'release-key-v1';
+        $cases['internal manifest fields'] = $internalFields;
+        $requiresBootstrap = $this->package('1.0.0', components: ['client']);
+        $requiresBootstrap['required_bootstrap_version'] = '1.0.0';
+        $cases['removed bootstrap field'] = $requiresBootstrap;
+        $cases['empty components'] = $this->package('1.0.0');
+        $cases['missing PHP restart'] = $this->package(
+            '1.0.0',
+            components: ['php'],
+        );
+        $cases['unexpected PHP restart'] = $this->package(
+            '1.0.0',
+            components: ['client'],
+            requiresPhpRestart: true,
+        );
+
+        foreach ($cases as $name => $package) {
+            try {
+                $this->serviceReturning($this->catalogJson([
+                    $this->release('1.1.0', [$package], ['invalid']),
+                ]))->getCatalog('1.0.0');
+                self::fail($name . ' was accepted');
+            } catch (RuntimeException $exception) {
+                self::assertSame('UPGRADE_CATALOG_UNAVAILABLE', $exception->getMessage(), $name);
+            }
+        }
     }
 
     public function testFailsClosedForProcessAndOutputContractViolations(): void
@@ -214,18 +286,26 @@ SH
         ];
     }
 
-    /** @return array<string, int|string|null> */
-    private function package(string $fromVersion, string $kind, int $fromLayout = 1, int $toLayout = 1): array
+    /**
+     * @param list<string> $components
+     * @return array<string, mixed>
+     */
+    private function package(
+        string $fromVersion,
+        int $fromLayout = 1,
+        array $components = [],
+        bool $requiresPhpRestart = false,
+        bool $requiresDatabaseBackup = false,
+    ): array
     {
         return [
             'from_version' => $fromVersion,
-            'package_kind' => $kind,
             'from_storage_layout_version' => $fromLayout,
-            'to_storage_layout_version' => $toLayout,
-            'required_bootstrap_version' => null,
-            'signing_key_id' => 'release-key-v1',
             'package_sha256' => str_repeat('a', 64),
             'package_size_bytes' => 4096,
+            'components' => $components,
+            'requires_php_restart' => $requiresPhpRestart,
+            'requires_database_backup' => $requiresDatabaseBackup,
         ];
     }
 }

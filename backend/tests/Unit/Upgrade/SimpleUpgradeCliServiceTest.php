@@ -79,13 +79,15 @@ final class SimpleUpgradeCliServiceTest extends TestCase
         self::assertSame(0, $backup['exit_code']);
         $backupData = $this->decoded($backup)['data'];
 
-        $sql = 'CREATE TABLE IF NOT EXISTS migrated (id INTEGER PRIMARY KEY)';
-        file_put_contents($this->root . '/staging/' . self::JOB_ID . '/migrations/demo.sql', $sql);
+        $migrationId = '202607240001';
+        $up = 'CREATE TABLE IF NOT EXISTS migrated (id INTEGER PRIMARY KEY)';
+        $down = 'DROP TABLE IF EXISTS migrated';
+        $this->writeMigrationPair($migrationId, $up, $down);
         $migration = $this->call('migrate', self::JOB_ID, [
-            'migration_id' => 'demo',
+            'migration_id' => $migrationId,
             'version' => '1.3.0',
-            'path' => 'migrations/demo.sql',
-            'sha256' => hash('sha256', $sql),
+            'up' => $this->descriptor($migrationId, 'up', $up),
+            'down' => $this->descriptor($migrationId, 'down', $down),
         ]);
         self::assertSame('completed', $this->decoded($migration)['data']['state']);
 
@@ -116,6 +118,32 @@ final class SimpleUpgradeCliServiceTest extends TestCase
         }
     }
 
+    public function testMigrateAcceptsTheNestedPairPayload(): void
+    {
+        $this->call('pause', self::JOB_ID, [
+            'action' => 'upgrade',
+            'source_version' => '1.2.0',
+            'target_version' => '1.3.0',
+        ]);
+        $migrationId = '202607240001';
+        $directory = $this->root . '/staging/' . self::JOB_ID . '/migrations/' . $migrationId;
+        mkdir($directory, 0770, true);
+        $up = 'CREATE TABLE nested_pair (id INTEGER PRIMARY KEY)';
+        $down = 'DROP TABLE nested_pair';
+        file_put_contents($directory . '/up.sql', $up);
+        file_put_contents($directory . '/down.sql', $down);
+
+        $result = $this->call('migrate', self::JOB_ID, [
+            'migration_id' => $migrationId,
+            'version' => '1.3.0',
+            'up' => $this->descriptor($migrationId, 'up', $up),
+            'down' => $this->descriptor($migrationId, 'down', $down),
+        ]);
+
+        self::assertSame(0, $result['exit_code']);
+        self::assertSame('completed', $this->decoded($result)['data']['state']);
+    }
+
     /** @dataProvider invalidInputProvider */
     public function testInvalidInputReturnsExitTwoWithoutLeakingDetails(string $stdin): void
     {
@@ -138,6 +166,7 @@ final class SimpleUpgradeCliServiceTest extends TestCase
         yield 'unknown top-level key' => ['{"schema_version":1,"operation":"resume","job_id":"' . self::JOB_ID . '","payload":{},"unknown":true}'];
         yield 'unsupported operation' => ['{"schema_version":1,"operation":"shell","job_id":"' . self::JOB_ID . '","payload":{}}'];
         yield 'raw sql field' => ['{"schema_version":1,"operation":"migrate","job_id":"' . self::JOB_ID . '","payload":{"sql":"DROP TABLE users"}}'];
+        yield 'legacy single sql migration' => ['{"schema_version":1,"operation":"migrate","job_id":"' . self::JOB_ID . '","payload":{"migration_id":"demo","version":"1.3.0","path":"migrations/demo.sql","sha256":"' . str_repeat('0', 64) . '"}}'];
         yield 'trailing json' => ['{"schema_version":1,"operation":"resume","job_id":"' . self::JOB_ID . '","payload":{}}{}'];
         yield 'array root' => ['[]'];
         yield 'oversized' => [str_repeat('x', 8193)];
@@ -161,6 +190,30 @@ final class SimpleUpgradeCliServiceTest extends TestCase
         self::assertIsArray($decoded);
 
         return $decoded;
+    }
+
+    private function writeMigrationPair(string $migrationId, string $up, string $down): void
+    {
+        $directory = $this->root . '/staging/' . self::JOB_ID . '/migrations/' . $migrationId;
+        mkdir($directory, 0770, true);
+        file_put_contents($directory . '/up.sql', $up);
+        file_put_contents($directory . '/down.sql', $down);
+    }
+
+    /** @return array{path:string,staging_path:string,sha256:string,size:int} */
+    private function descriptor(
+        string $migrationId,
+        string $direction,
+        string $sql,
+    ): array {
+        $path = 'migrations/' . $migrationId . '/' . $direction . '.sql';
+
+        return [
+            'path' => $path,
+            'staging_path' => 'upgrade/staging/' . self::JOB_ID . '/' . $path,
+            'sha256' => hash('sha256', $sql),
+            'size' => strlen($sql),
+        ];
     }
 
     private function removeTree(string $path): void

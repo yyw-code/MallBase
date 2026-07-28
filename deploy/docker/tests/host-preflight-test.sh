@@ -40,6 +40,7 @@ write_release_inventory() {
         .version \
         backend/app/release.php \
         backend/app/worker.sh \
+        backend/vendor/autoload.php \
         upgrade/bin/checksums.sha256 \
         upgrade/bin/mallbase-agent-linux-amd64 \
         upgrade/bin/mallbase-agent-linux-arm64; do
@@ -52,6 +53,7 @@ make_fixture() {
     project=$1
     mkdir -p \
         "$project/backend/app" \
+        "$project/backend/vendor" \
         "$project/backend/runtime" \
         "$project/backend/public/uploads" \
         "$project/data/mysql" \
@@ -60,6 +62,7 @@ make_fixture() {
     printf '%s\n' '{"version":"1.0.0"}' > "$project/.version"
     printf '%s\n' managed-v1 > "$project/backend/app/release.php"
     printf '%s\n' '#!/bin/sh' 'exit 0' > "$project/backend/app/worker.sh"
+    printf '%s\n' '<?php return true;' > "$project/backend/vendor/autoload.php"
     printf '%s\n' runtime-state > "$project/backend/runtime/user-state"
     printf '%s\n' upload-state > "$project/backend/public/uploads/user-file"
     printf '%s\n' database-state > "$project/data/mysql/user.db"
@@ -79,6 +82,8 @@ make_fixture() {
     write_release_inventory "$project"
     chmod 0775 "$project" "$project/backend" "$project/backend/app"
     chmod 0664 "$project/backend/app/release.php"
+    chmod 0775 "$project/backend/vendor"
+    chmod 0664 "$project/backend/vendor/autoload.php"
     chmod 0775 "$project/backend/app/worker.sh"
     chmod 0600 \
         "$project/backend/runtime/user-state" \
@@ -125,6 +130,8 @@ run_preflight "$PROJECT" >/dev/null
 [ "$(mode_of "$PROJECT/backend/app")" = 755 ]
 [ "$(mode_of "$PROJECT/backend/app/release.php")" = 644 ]
 [ "$(mode_of "$PROJECT/backend/app/worker.sh")" = 755 ]
+[ "$(mode_of "$PROJECT/backend/vendor")" = 755 ]
+[ "$(mode_of "$PROJECT/backend/vendor/autoload.php")" = 644 ]
 [ "$(mode_of "$PROJECT/release-files.sha256")" = 644 ]
 [ "$(mode_of "$PROJECT/upgrade")" = 750 ]
 [ "$(mode_of "$PROJECT/upgrade/bin")" = 750 ]
@@ -144,6 +151,8 @@ esac
 grep -Fx "$PROJECT" "$CHOWN_LOG" >/dev/null
 grep -Fx "$PROJECT/backend/app" "$CHOWN_LOG" >/dev/null
 grep -Fx "$PROJECT/backend/app/release.php" "$CHOWN_LOG" >/dev/null
+grep -Fx "$PROJECT/backend/vendor" "$CHOWN_LOG" >/dev/null
+grep -Fx "$PROJECT/backend/vendor/autoload.php" "$CHOWN_LOG" >/dev/null
 for user_file in \
     "$PROJECT/backend/runtime/user-state" \
     "$PROJECT/backend/public/uploads/user-file" \

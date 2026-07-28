@@ -25,20 +25,6 @@ final class AgentInstanceConfigStore implements AgentInstanceStateStore
         'report', 'updated_at',
     ];
 
-    private const LEGACY_TOP_LEVEL_FIELDS_V1 = [
-        'schema_version', 'revision', 'platform_base_url', 'upgrade_namespace_id',
-        'instance_id', 'token', 'activation_secret', 'activation_generation',
-        'activation_secret_expires_at', 'activation_state', 'disabled', 'components',
-        'report', 'updated_at',
-    ];
-
-    private const LEGACY_TOP_LEVEL_FIELDS_V2 = [
-        'schema_version', 'revision', 'platform_base_url', 'upgrade_namespace_id',
-        'instance_id', 'token', 'session_derivation_key', 'activation_secret', 'activation_generation',
-        'activation_secret_expires_at', 'activation_state', 'disabled', 'components',
-        'report', 'updated_at',
-    ];
-
     private const REPORT_FIELDS = [
         'next_after', 'reservation_id', 'reservation_until', 'last_success_at',
         'last_error_code', 'last_error_at',
@@ -65,7 +51,7 @@ final class AgentInstanceConfigStore implements AgentInstanceStateStore
      */
     public function load(): ?array
     {
-        return $this->files->withInstanceLock(fn(): ?array => $this->loadUnlocked(true));
+        return $this->files->withInstanceLock(fn(): ?array => $this->loadUnlocked());
     }
 
     /**
@@ -321,7 +307,7 @@ final class AgentInstanceConfigStore implements AgentInstanceStateStore
     }
 
     /** @return array<string, mixed>|null */
-    private function loadUnlocked(bool $convergeLegacy = false): ?array
+    private function loadUnlocked(): ?array
     {
         $document = $this->files->readJson('instance');
         if ($document === null) {
@@ -329,15 +315,7 @@ final class AgentInstanceConfigStore implements AgentInstanceStateStore
         }
 
         try {
-            $raw = get_object_vars($document);
-            $current = ($raw['schema_version'] ?? null) === 1
-                && $this->hasExactFields($raw, self::TOP_LEVEL_FIELDS);
-            $instance = $this->validateDocument($document);
-            if ($convergeLegacy && !$current) {
-                $this->writeInstance($instance);
-            }
-
-            return $instance;
+            return $this->validateDocument($document);
         } catch (Throwable) {
             $this->fail('INSTANCE_INVALID');
         }
@@ -358,20 +336,11 @@ final class AgentInstanceConfigStore implements AgentInstanceStateStore
     private function validateDocument(object $document): array
     {
         $raw = get_object_vars($document);
-        $schemaVersion = $raw['schema_version'] ?? null;
-        $currentDocument = $schemaVersion === 1 && $this->hasExactFields($raw, self::TOP_LEVEL_FIELDS);
-        $legacyV1Document = $schemaVersion === 1
-            && $this->hasExactFields($raw, self::LEGACY_TOP_LEVEL_FIELDS_V1);
-        $legacyV2Document = $schemaVersion === 2
-            && $this->hasExactFields($raw, self::LEGACY_TOP_LEVEL_FIELDS_V2);
-        if ((!$currentDocument && !$legacyV1Document && !$legacyV2Document)
-            || !is_int($schemaVersion)
+        if (($raw['schema_version'] ?? null) !== 1
+            || !$this->hasExactFields($raw, self::TOP_LEVEL_FIELDS)
             || !is_int($raw['revision']) || $raw['revision'] < 1
             || !is_string($raw['instance_id']) || !$this->validUuid($raw['instance_id'])
             || !is_string($raw['token']) || !$this->validToken($raw['token'])
-            || ($legacyV2Document
-                && (!is_string($raw['session_derivation_key'])
-                    || !$this->validBase64Url32($raw['session_derivation_key'])))
             || !is_string($raw['activation_secret']) || !$this->validActivationSecret($raw['activation_secret'])
             || !is_string($raw['activation_generation']) || !$this->validUuid($raw['activation_generation'])
             || !$this->isTimestamp($raw['activation_secret_expires_at'])

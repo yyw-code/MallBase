@@ -55,9 +55,23 @@ PHP 不配置、接收、持久化或拼接 Platform 域名，也不提供可覆
 
 该命令无额外参数且 stdin 为空。Agent 使用编译时固定的 Platform 地址请求 MallBase 公开版本目录；命令不读取或输出 instance token。成功时退出码为 `0`，stderr 为空，stdout 必须是一个紧凑 JSON 对象加一个终止换行，含换行总长不超过 `262144` 字节。失败时退出码为 `1`、stdout 为空，stderr 仅为 `catalog failed: CATALOG_FAILED` 加换行；PHP 对进程、输出或目录结构异常统一返回 `UPGRADE_CATALOG_UNAVAILABLE`，不回显 stderr 或远端正文。
 
-PHP 继续严格校验 `data/releases/packages`。新后台目录只显示存在精确 `package_kind=full` 包的 stable 版本：`from_version` 等于当前版本、`from_storage_layout_version=1`、`to_storage_layout_version=1`，且 `required_bootstrap_version` 缺省或为 `null`。legacy patch 即使与 full 同时存在也会被忽略；只有 patch 的 release 不显示，返回候选的 `package_kind` 固定为 `full`。
+PHP 继续严格校验 `data/releases/packages` 的公开机器契约。后台只显示从当前版本可直达且来源存储布局兼容的 stable 版本。固定的 Manifest 版本、包类型、目标布局和签名密钥不通过公开目录暴露；公开候选只携带来源版本、来源布局、包摘要与大小、实际变化组件、是否需要 PHP 重启以及是否需要数据库备份。来源布局只用于机器筛选，不在后台页面展示。
 
 catalog 只用于无凭据的后台版本发现，catalog 不代替 resolve。PHP 只把管理员选中的 `target_version` 写入任务；执行 `run-job` 时，Agent 仍从 `instance.json` 读取 instance token，独立完成认证 resolve、签名清单和发布包校验。catalog 结果不构成下载授权，也不作为 resolve 缓存。
+
+## 在线增量升级包
+
+首个正式在线升级协议固定为：
+
+```json
+{"schema_version":1,"package_kind":"patch"}
+```
+
+Agent 与 Platform 不协商其他 schema 或包类型，也不回退完整包。PHP 文件按路径增删改；Admin、Client 和 Vendor 按整目录替换；`components` 只列本次变化，并按 `php`、`admin`、`client`、`vendor`、`agent` 的固定相对顺序排列。Agent 只有出现在 `components` 中时才更新。是否等待 PHP 重启由变化组件推导；是否需要数据库备份只由显式数据库迁移触发，没有迁移时不执行数据库备份。
+
+升级包里的 `payload_bak/` 是发布方提供的上一正式版本基线，不等于用户服务器的真实快照。Agent 在替换前仍会把本次实际涉及的文件保存到 `upgrade/backups/<job-id>/payload_bak/`，后台展示的备份位置指向这个运行时目录。自动回滚只恢复这份运行时真实备份；备份缺失或损坏时任务失败关闭，不会用官方基线静默覆盖用户现场文件。
+
+完整 ZIP 只用于首次安装、重新部署和 Platform 生成差异时的 base/target 输入。它不写入在线升级包表，不由 resolve 返回，也不由 Agent 下载执行。
 
 ## Agent 调用 PHP 的固定 CLI
 
@@ -80,7 +94,7 @@ php think upgrade:runtime
 | --- | --- |
 | `pause` | `action`（`upgrade` 或 `rollback`）、`source_version`、`target_version` |
 | `backup_database` | `{}` |
-| `migrate` | `migration_id`、`version`、`path`、`sha256`；`path` 只能是当前任务 staging 下的 `migrations/<id>.sql` |
+| `migrate` | `migration_id`、`version`、`up`、`down`；两个描述都精确包含 `path`、`staging_path`、`sha256`、`size` |
 | `restore_database` | `source_job_id`、`database_path`、`database_sha256` |
 | `awaiting_restart` | `action`、`target_version` |
 | `resume` | `{}` |
@@ -97,7 +111,7 @@ stdout 始终只有一行稳定 JSON，键顺序固定；stderr 为空：
 {"schema_version":1,"ok":false,"operation":"pause","job_id":"11111111-1111-4111-8111-111111111111","data":null,"error":{"code":"SIMPLE_UPGRADE_GATE_NOT_PAUSED"}}
 ```
 
-退出码：成功 `0`，输入/JSON 错误 `2`，状态冲突 `3`，其他运行错误 `1`。SQL 文件由 PHP 校验路径与 SHA-256 后执行，PHP 将断点写入 `upgrade/run/simple-migrations.json`；Agent 不读取、拆分或执行 SQL。
+退出码：成功 `0`，输入/JSON 错误 `2`，状态冲突 `3`，其他运行错误 `1`。PHP 在执行 up SQL 前同时校验 up/down 的路径、大小、SHA-256 和语句边界，并把 up SQL 的断点写入 `upgrade/run/simple-migrations.json`；每个 SQL 文件最大 16 MiB，多条语句只在相邻语句之间使用独占行 `-- mallbase:statement-breakpoint` 分隔。Agent 不读取、拆分或执行 SQL。当前自动回滚恢复升级前的数据库快照，不自动执行 down SQL。
 
 ## 运行目录
 
@@ -110,7 +124,7 @@ stdout 始终只有一行稳定 JSON，键顺序固定；stderr 为空：
 | `upgrade/run/simple-migrations.json` | PHP | SQL 迁移状态和失败断点 |
 | `upgrade/run/simple-upgrade.lock` | Agent | 防止两个升级进程并发执行 |
 | `upgrade/jobs/<job-id>/record.json` | PHP 创建、Agent 更新 | 后台长期任务记录 |
-| `upgrade/backups/` | Agent | 按任务保存的代码备份 |
+| `upgrade/backups/` | Agent、PHP | 按任务保存现场文件备份和需要迁移时的 `database.sql` 快照；后台 `backup_path` 指向对应任务目录 |
 | `upgrade/packages/` | Agent | 已下载的发布包 |
 | `upgrade/staging/` | Agent | 验证后的独占解压目录 |
 | `upgrade/agent-private/` | Agent | 不与 PHP 共享的恢复检查点 |
@@ -119,23 +133,21 @@ stdout 始终只有一行稳定 JSON，键顺序固定；stderr 为空：
 
 生产预检（包括 `--check`）只能对刚完整解压、尚未在线升级的完整发布包执行。必须先在包外完成统一签名或包 SHA-256 验证，再由预检校验包根 `release-files.sha256` 的格式、重复路径、每个文件的 SHA-256、普通文件形态及全部祖先目录，之后才允许调整所有权和权限。清单缺失、包含绝对路径、`.`/`..`、反斜杠、符号链接或运行数据路径时直接失败。源码 checkout 不生成该清单，因此不能作为专用 Agent 用户的生产预检输入。
 
-`release-files.sha256` 和外层 `release-manifest.json` 都是完整 ZIP 的 bootstrap-only 控制文件。Platform 验证后会过滤它们，不把它们放入 Agent 运行时的签名 schema v2 manifest/tar。在线升级会改变 live tree 的普通代码，原始 `release-files.sha256` 随即自然过期，所以预检和 `--check` 都不能作为已运行实例的重复 health check，也不允许运行时刷新这张表或维护第二套 inventory。重新部署必须把对应 full ZIP 完整解压到空的新目录，不能覆盖任意旧源码树；该 ZIP 同时携带对应版本的 Agent 候选和 `checksums.sha256`，然后才能再次执行预检。`.env` 和运行数据继续按下述排除边界单独挂载或迁移。
+`release-files.sha256` 和外层 `release-manifest.json` 都是完整 ZIP 的 bootstrap-only 控制文件，不进入 Agent 在线升级的 schema 1 增量签名清单。在线升级会改变 live tree 的普通代码，原始 `release-files.sha256` 随即自然过期，所以预检和 `--check` 都不能作为已运行实例的重复 health check，也不允许运行时刷新这张表或维护第二套 inventory。重新部署必须把对应完整 ZIP 解压到空的新目录，不能覆盖任意旧源码树；该 ZIP 同时携带对应版本的 Vendor、前端产物、Agent 候选和 `checksums.sha256`，然后才能再次执行预检。`.env` 和运行数据继续按下述排除边界单独挂载或迁移。
 
-项目根、`release-files.sha256`、清单列出的普通发布文件及其祖先目录统一由 `mallbase-agent:mallbase-upgrade` 持有。项目根和普通受管祖先目录精确为 `0755`；普通文件按是否包含执行位规范为精确 `0644` 或 `0755`，不保留额外的 group/world 写位，从而符合 Agent securefs 合同并允许 Agent 在同目录创建临时文件后原子替换。预检不使用递归 `chown`，并明确排除 `data/`、`.env`、backend runtime/vendor/uploads/storage/cert、upgrade 运行目录、依赖缓存和构建缓存；这些目录中的既有用户数据不会被递归改所有者。
+项目根、`release-files.sha256`、清单列出的普通发布文件及其祖先目录统一由 `mallbase-agent:mallbase-upgrade` 持有。项目根和普通受管祖先目录精确为 `0755`；普通文件按是否包含执行位规范为精确 `0644` 或 `0755`，不保留额外的 group/world 写位，从而符合 Agent securefs 合同并允许 Agent 在同目录创建临时文件后原子替换。`backend/vendor` 是完整包中的受管发布组件。预检不使用递归 `chown`，并明确排除 `data/`、`.env`、backend runtime/uploads/storage/cert、upgrade 运行目录、依赖缓存和构建缓存；这些目录中的既有用户数据不会被递归改所有者。
 
 正式发布不能仅凭 MallBase 仓库中已存在候选文件，就认定它们包含待发布的 Agent 改动。必须先提交 Agent 代码，再在 Agent 仓库使用真实 `VERSION`、`SOURCE_COMMIT` 和 release key 运行 `build-release.sh`；把生成的 `dist/mallbase-agent-linux-amd64`、`dist/mallbase-agent-linux-arm64` 与 `dist/checksums.sha256` 替换到 MallBase 的 `upgrade/bin/`，并由 CI 校验 `dist/agent-manifest.json` 与这些构建产物一致，之后才允许组装 MallBase full ZIP。`agent-manifest.json` 只作 Agent 构建和发布证据，不进入 Agent 运行时包。
 
-完整 ZIP 归档态中，两个 Agent 候选固定为 `0755`，`checksums.sha256` 固定为 `0644`。这些 mode 由 MallBase 发布构建器写入 ZIP entry；Platform 只负责验签、生成或传递运行时签名清单与包，保持 schema v2 `manifest.files[]` 和 runtime tar 中候选的 `0755`，并过滤 bootstrap-only 的 `checksums.sha256`。Platform 不在 MallBase 宿主机执行 `chmod`。
+完整 ZIP 归档态中，两个 Agent 候选固定为 `0755`，`checksums.sha256` 固定为 `0644`。这些 mode 由 MallBase 发布构建器写入 ZIP entry；Platform 只负责验签、生成或传递运行时签名清单与包，保持 schema 1 `manifest.files[]` 和 runtime tar 中候选的 `0755`，并过滤 bootstrap-only 的 `checksums.sha256`。Platform 不在 MallBase 宿主机执行 `chmod`。
 
 host-preflight 在宿主机离线安装阶段将候选收紧为 `0555`，将 `checksums.sha256` 收紧为 `0444`。安装态的 `upgrade/` 和 `upgrade/bin/` 均由 Agent 用户持有并固定为 `0750`；`checksums.sha256` 只作为构建、发布和首次预检证据，Agent 运行时不更新它。`upgrade/bin/active/` 固定为 `0750`，活动二进制 `active/mallbase-agent` 固定为 `0755`，二者同样由 Agent 用户持有。运行时不依赖独立 `agent-manifest.json`。
 
-完整发布包只携带 `upgrade/bin/mallbase-agent-linux-amd64` 和 `upgrade/bin/mallbase-agent-linux-arm64`，不包含 `upgrade/bin/active/`。Agent 在任务最后一步按 `runtime.GOARCH` 映射固定路径：`amd64` 对应 `upgrade/bin/mallbase-agent-linux-amd64`，`arm64` 对应 `upgrade/bin/mallbase-agent-linux-arm64`。Agent 从已验签的 Platform schema v2 `manifest.files[]` 中选择该固定路径的唯一条目，校验 `path`、`sha256`、`size`、`mode`，再从 staging 读取候选内容并写入 `active/` 内的同目录临时文件。临时文件设置为 `0755` 并同步到磁盘后，原子重命名为固定的 `active/mallbase-agent`，最后同步 `active/` 目录；不支持的架构或匹配项不唯一时必须失败。
+完整发布包只携带 `upgrade/bin/mallbase-agent-linux-amd64` 和 `upgrade/bin/mallbase-agent-linux-arm64`，不包含 `upgrade/bin/active/`。Agent 在任务最后一步按 `runtime.GOARCH` 映射固定路径：`amd64` 对应 `upgrade/bin/mallbase-agent-linux-amd64`，`arm64` 对应 `upgrade/bin/mallbase-agent-linux-arm64`。在线升级清单只有明确包含 `agent` 组件时，Agent 才从已验签的 schema 1 `manifest.files[]` 中选择该固定路径的唯一条目，校验 `path`、`sha256`、`size`、`mode`，再从 staging 读取候选内容并写入 `active/` 内的同目录临时文件。临时文件设置为 `0755` 并同步到磁盘后，原子重命名为固定的 `active/mallbase-agent`，最后同步 `active/` 目录；不支持的架构或匹配项不唯一时必须失败。
 
 外层完整发布组装元数据如果继续保留 `release-manifest.json` 的 `agent.artifacts[]`，它只描述 full ZIP 的组装产物，不是 Agent 运行时协议。Agent 运行时不读取 `agent.artifacts[]`，也不依赖独立 `agent-manifest.json`。
 
-从旧 Agent 切换到本协议必须执行一次性离线引导。已发布旧 Agent 的 `manifest.NormalizePath` 会拒绝 `upgrade/**`，旧 Runner 也没有 Agent 自更新步骤，因此旧二进制不能通过普通在线任务替换自己。必须先停止 Agent 对应的 systemd `.path` 和 `.service`，把已验签的新 full ZIP 完整解压到空的新目录，再在尚未发生在线升级的目录运行 host-preflight；预检按宿主机架构选择候选，原子安装到 `upgrade/bin/active/mallbase-agent`，并校验活动二进制与该候选的 SHA-256 一致。
-
-完成这次引导、确认运行的是新 Agent 后，未来在线升级才由新 Runner 在代码和 SQL 均成功后按 `runtime.GOARCH` 选择 schema v2 `manifest.files[]` 中的固定候选并原子更新 active。执行更新的当前进程继续完成任务并退出，下一次 systemd 任务才使用新二进制。旧 Platform legacy 路由只能维持旧下载协议，不能为旧二进制补上不存在的自更新能力，也不能作为 bridge 自动更新到新协议。
+`v1.0.0` 完整安装包必须携带采用正式 schema 1 协议的 Agent。后续在线升级只有明确包含 `agent` 组件时，才按 `runtime.GOARCH` 选择固定候选并原子更新 active；执行更新的当前进程继续完成任务并退出，下一次 systemd 任务使用新二进制。由于尚无已发布的旧 Agent，本项目不维护离线桥接、旧协议兼容或完整包在线回退。
 
 systemd 的路径权限只保留下面三层嵌套规则：
 
@@ -148,7 +160,7 @@ ReadWritePaths=%f/upgrade/bin/active
 
 `%f` 允许 Agent 原子替换普通发布目标并写任务工作区，`upgrade/bin` 随后重新收紧为只读，`upgrade/bin/active` 是 bin 子树唯一可写例外。候选文件虽由 Agent 用户持有，在该 mount namespace 中仍不可写。
 
-完整发布包只携带预构建的 `backend/public/admin` 和 `backend/public/client`，不在线构建或发布小程序。
+完整发布包携带预构建的 `backend/public/admin`、`backend/public/client` 和 `backend/vendor`，不在线构建或发布小程序。维护者本地构建和完整包组装步骤见 [release-build.md](./release-build.md)。
 
 ## 安装 systemd 单元
 

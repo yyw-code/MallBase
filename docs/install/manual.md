@@ -9,6 +9,11 @@
 - 已准备好项目代码目录，例如 `mall-base/`
 - 如需同时发布 H5，已准备 `backend/public/client`
 
+生产部署优先下载 GitHub / 码云 Release 中的
+`mallbase-full-vX.Y.Z.zip`。完整包已经包含 `backend/vendor`、Admin、H5
+和升级 Agent，服务器不需要安装 Composer、Node.js 或 Docker。直接克隆
+Git 仓库属于源码安装，才需要执行下文的依赖安装和前端构建。
+
 ## 完整步骤
 
 ### 1. 安装 PHP 8.2 与扩展
@@ -119,7 +124,7 @@ sudo systemctl enable redis
 redis-cli ping
 ```
 
-### 4. 安装 Composer
+### 4. 安装 Composer（仅源码安装）
 
 ```bash
 curl -sS https://getcomposer.org/installer | php
@@ -128,6 +133,23 @@ composer -V
 ```
 
 ### 5. 部署后端
+
+使用完整 Release ZIP 时，先校验并解压到一个空目录：
+
+```bash
+sha256sum -c mallbase-full-v1.0.0.zip.sha256
+unzip mallbase-full-v1.0.0.zip
+cd mallbase-v1.0.0
+ls backend/vendor/autoload.php
+```
+
+macOS 可把第一条换成
+`shasum -a 256 -c mallbase-full-v1.0.0.zip.sha256`。
+
+完整包不要覆盖解压到旧源码树。需要在线升级时，使用后台升级功能，由
+Agent 备份本次涉及的真实文件后再替换。
+
+只有源码安装需要执行 Composer：
 
 ```bash
 cd mall-base/backend
@@ -145,7 +167,7 @@ composer install --no-dev --optimize-autoloader
 composer install
 ```
 
-### 6. 构建前端
+### 6. 构建前端（仅源码安装）
 
 ```bash
 nvm install 22
@@ -169,7 +191,9 @@ sudo mkdir -p /var/www/mallbase/admin
 sudo cp -r frontend/admin/apps/web-antd/dist/* /var/www/mallbase/admin/
 ```
 
-如果你更想走打包后的上传脚本，参考 [upload-frontend.md](./upload-frontend.md)。
+完整 Release ZIP 已经包含 `backend/public/admin` 和
+`backend/public/client`，无需再次构建。源码安装如果想走打包后的上传脚本，
+参考 [upload-frontend.md](./upload-frontend.md)。
 
 如果已经构建了 H5，同步到发布目录：
 

@@ -81,9 +81,18 @@ final class SimpleUpgradeBoundaryContractTest extends TestCase
             '262144',
             'catalog 不代替 resolve',
             'instance token',
-            '`package_kind=full`',
         ] as $contract) {
             self::assertStringContainsString($contract, $documentation);
+        }
+        self::assertStringContainsString("'from_storage_layout_version'", $catalog);
+        foreach ([
+            "'package_kind'", "'schema_version'", "'to_storage_layout_version'",
+            "'required_bootstrap_version'", "'signing_key_id'",
+        ] as $internalField) {
+            self::assertStringNotContainsString($internalField, $catalog);
+        }
+        foreach (['packagePriority', '$legacy', "['full', 'patch']", 'schemaVersion === 2', 'schemaVersion === 3'] as $legacy) {
+            self::assertStringNotContainsString($legacy, $catalog);
         }
     }
 

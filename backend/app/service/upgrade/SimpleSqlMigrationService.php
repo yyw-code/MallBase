@@ -12,6 +12,8 @@ use Throwable;
 
 final class SimpleSqlMigrationService
 {
+    private const MAXIMUM_MIGRATION_FILE_BYTES = 16 * 1024 * 1024;
+
     /** @var Closure():PDO */
     private Closure $connection;
 
@@ -29,19 +31,40 @@ final class SimpleSqlMigrationService
         $this->connection = Closure::fromCallable($connection);
     }
 
-    /** @return array{state:string,migration_id:string,statement_count:int,next_statement:int} */
-    public function execute(
+    /**
+     * @param array{path:mixed,staging_path:mixed,sha256:mixed,size:mixed} $up
+     * @param array{path:mixed,staging_path:mixed,sha256:mixed,size:mixed} $down
+     * @return array{state:string,migration_id:string,statement_count:int,next_statement:int}
+     */
+    public function executePair(
         string $jobId,
         string $migrationId,
         string $version,
-        string $path,
-        string $sha256,
+        array $up,
+        array $down,
     ): array {
-        $this->validateInput($jobId, $migrationId, $version, $path, $sha256);
-        $sql = $this->readSql($jobId, $path);
-        if (!hash_equals($sha256, hash('sha256', $sql))) {
-            throw new RuntimeException('SIMPLE_MIGRATION_CHECKSUM_MISMATCH');
-        }
+        $this->validateIdentity($jobId, $migrationId, $version);
+        $upSql = $this->validateDescriptor($jobId, $migrationId, 'up', $up);
+        $downSql = $this->validateDescriptor($jobId, $migrationId, 'down', $down);
+        $this->statements($downSql);
+
+        return $this->executeVerifiedSql(
+            $jobId,
+            $migrationId,
+            $version,
+            $up['sha256'],
+            $upSql,
+        );
+    }
+
+    /** @return array{state:string,migration_id:string,statement_count:int,next_statement:int} */
+    private function executeVerifiedSql(
+        string $jobId,
+        string $migrationId,
+        string $version,
+        string $sha256,
+        string $sql,
+    ): array {
         $statements = $this->statements($sql);
         $lock = $this->openLock();
         try {
@@ -108,7 +131,7 @@ final class SimpleSqlMigrationService
 
     public function forgetJob(string $jobId): void
     {
-        if (preg_match('/^[0-9a-f]{8}-[0-9a-f]{4}-[1-8][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/D', $jobId) !== 1) {
+        if (!$this->validJobId($jobId)) {
             throw new RuntimeException('SIMPLE_MIGRATION_INPUT_INVALID');
         }
         $lock = $this->openLock();
@@ -136,7 +159,8 @@ final class SimpleSqlMigrationService
     /** @return list<string> */
     private function statements(string $sql): array
     {
-        if (strlen($sql) < 1 || strlen($sql) > 16 * 1024 * 1024 || !mb_check_encoding($sql, 'UTF-8')) {
+        if (strlen($sql) < 1 || strlen($sql) > self::MAXIMUM_MIGRATION_FILE_BYTES
+            || !mb_check_encoding($sql, 'UTF-8')) {
             throw new RuntimeException('SIMPLE_MIGRATION_INPUT_INVALID');
         }
         $parts = preg_split('/^-- mallbase:statement-breakpoint\r?$/m', $sql);
@@ -166,13 +190,15 @@ final class SimpleSqlMigrationService
     {
         $directory = $this->upgradeRoot . '/staging/' . $jobId . '/migrations';
         $file = $this->upgradeRoot . '/staging/' . $jobId . '/' . $path;
-        if (realpath($directory) !== $directory || is_link($directory)) {
+        $parent = dirname($file);
+        if (realpath($directory) !== $directory || is_link($directory)
+            || realpath($parent) !== $parent || is_link($parent)) {
             throw new RuntimeException('SIMPLE_MIGRATION_STAGING_INVALID');
         }
         $named = @lstat($file);
         if (!is_array($named) || ($named['mode'] & 0170000) !== 0100000
             || ($named['nlink'] ?? 0) !== 1 || ($named['size'] ?? 0) < 1
-            || ($named['size'] ?? 0) > 16 * 1024 * 1024) {
+            || ($named['size'] ?? 0) > self::MAXIMUM_MIGRATION_FILE_BYTES) {
             throw new RuntimeException('SIMPLE_MIGRATION_STAGING_INVALID');
         }
         $handle = @fopen($file, 'rb');
@@ -181,7 +207,7 @@ final class SimpleSqlMigrationService
         }
         try {
             $opened = fstat($handle);
-            $sql = stream_get_contents($handle, 16 * 1024 * 1024 + 1);
+            $sql = stream_get_contents($handle, self::MAXIMUM_MIGRATION_FILE_BYTES + 1);
             $after = fstat($handle);
             if (!is_array($opened) || ($opened['dev'] ?? null) !== ($named['dev'] ?? null)
                 || ($opened['ino'] ?? null) !== ($named['ino'] ?? null)
@@ -277,20 +303,69 @@ final class SimpleSqlMigrationService
         }
     }
 
-    private function validateInput(
-        string $jobId,
-        string $migrationId,
-        string $version,
-        string $path,
-        string $sha256,
-    ): void {
-        if (preg_match('/^[0-9a-f]{8}-[0-9a-f]{4}-[1-8][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/D', $jobId) !== 1
-            || preg_match('/^[A-Za-z0-9][A-Za-z0-9_.-]{0,127}$/D', $migrationId) !== 1
-            || preg_match('/^(?:0|[1-9][0-9]*)\.(?:0|[1-9][0-9]*)\.(?:0|[1-9][0-9]*)(?:-[0-9A-Za-z.-]+)?(?:\+[0-9A-Za-z.-]+)?$/D', $version) !== 1
-            || $path !== 'migrations/' . $migrationId . '.sql'
-            || preg_match('/^[0-9a-f]{64}$/D', $sha256) !== 1) {
+    private function validateIdentity(string $jobId, string $migrationId, string $version): void
+    {
+        if (!$this->validJobId($jobId)
+            || !$this->validMigrationId($migrationId)
+            || !$this->validVersion($version)) {
             throw new RuntimeException('SIMPLE_MIGRATION_INPUT_INVALID');
         }
+    }
+
+    private function validJobId(string $jobId): bool
+    {
+        return preg_match(
+            '/^[0-9a-f]{8}-[0-9a-f]{4}-[1-8][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/D',
+            $jobId,
+        ) === 1;
+    }
+
+    private function validMigrationId(string $migrationId): bool
+    {
+        return preg_match('/^[1-9][0-9]{11,31}$/D', $migrationId) === 1;
+    }
+
+    private function validVersion(string $version): bool
+    {
+        return preg_match(
+            '/^(?:0|[1-9][0-9]{0,18})\.(?:0|[1-9][0-9]{0,18})\.(?:0|[1-9][0-9]{0,18})$/D',
+            $version,
+        ) === 1;
+    }
+
+    /**
+     * @param array{path:mixed,staging_path:mixed,sha256:mixed,size:mixed} $descriptor
+     */
+    private function validateDescriptor(
+        string $jobId,
+        string $migrationId,
+        string $direction,
+        array $descriptor,
+    ): string {
+        $fields = ['path', 'staging_path', 'sha256', 'size'];
+        if (count($descriptor) !== count($fields)
+            || array_diff(array_keys($descriptor), $fields) !== []
+            || array_diff($fields, array_keys($descriptor)) !== []) {
+            throw new RuntimeException('SIMPLE_MIGRATION_INPUT_INVALID');
+        }
+        $path = 'migrations/' . $migrationId . '/' . $direction . '.sql';
+        if ($descriptor['path'] !== $path
+            || $descriptor['staging_path'] !== 'upgrade/staging/' . $jobId . '/' . $path
+            || !is_string($descriptor['sha256'])
+            || preg_match('/^[0-9a-f]{64}$/D', $descriptor['sha256']) !== 1
+                || !is_int($descriptor['size']) || $descriptor['size'] < 1
+                || $descriptor['size'] > self::MAXIMUM_MIGRATION_FILE_BYTES) {
+            throw new RuntimeException('SIMPLE_MIGRATION_INPUT_INVALID');
+        }
+        $sql = $this->readSql($jobId, $path);
+        if (strlen($sql) !== $descriptor['size']) {
+            throw new RuntimeException('SIMPLE_MIGRATION_INPUT_INVALID');
+        }
+        if (!hash_equals($descriptor['sha256'], hash('sha256', $sql))) {
+            throw new RuntimeException('SIMPLE_MIGRATION_CHECKSUM_MISMATCH');
+        }
+
+        return $sql;
     }
 
     /** @param list<array<string,mixed>> $entries */
@@ -312,8 +387,11 @@ final class SimpleSqlMigrationService
                 'job_id', 'migration_id', 'version', 'sha256',
                 'statement_count', 'next_statement', 'state',
             ]
-            && is_string($entry['job_id']) && is_string($entry['migration_id'])
-            && is_string($entry['version']) && is_string($entry['sha256'])
+            && is_string($entry['job_id']) && $this->validJobId($entry['job_id'])
+            && is_string($entry['migration_id']) && $this->validMigrationId($entry['migration_id'])
+            && is_string($entry['version']) && $this->validVersion($entry['version'])
+            && is_string($entry['sha256'])
+            && preg_match('/^[0-9a-f]{64}$/D', $entry['sha256']) === 1
             && is_int($entry['statement_count']) && $entry['statement_count'] >= 1
             && is_int($entry['next_statement']) && $entry['next_statement'] >= 0
             && $entry['next_statement'] <= $entry['statement_count']

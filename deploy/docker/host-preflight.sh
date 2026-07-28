@@ -120,7 +120,7 @@ validate_managed_relative_path() {
     case "$relative" in
         .git|.git/*|.github|.github/*|.gitee|.gitee/*|.codex/work|.codex/work/*|\
         output|output/*|data|data/*|\
-        backend/vendor|backend/vendor/*|backend/runtime|backend/runtime/*|\
+        backend/runtime|backend/runtime/*|\
         backend/public/uploads|backend/public/uploads/*|\
         backend/public/storage|backend/public/storage/*|\
         backend/storage/cert|backend/storage/cert/*|\

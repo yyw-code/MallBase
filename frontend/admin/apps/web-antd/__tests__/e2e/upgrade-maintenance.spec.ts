@@ -15,7 +15,8 @@ test.describe('Upgrade UI boundary', () => {
 
     const agentRequests: string[] = [];
     page.on('request', (request) => {
-      if (request.url().includes('/upgrade/')) {
+      const pathname = new URL(request.url()).pathname;
+      if (pathname === '/upgrade' || pathname.startsWith('/upgrade/')) {
         agentRequests.push(request.url());
       }
     });
@@ -26,6 +27,13 @@ test.describe('Upgrade UI boundary', () => {
     await expect(
       main.getByText('平台可升级版本', { exact: true }),
     ).toBeVisible();
+    await expect(
+      main.getByRole('columnheader', { name: '执行要求' }),
+    ).toBeVisible();
+    await expect(
+      main.getByRole('columnheader', { name: '升级包' }),
+    ).toHaveCount(0);
+    await expect(main.getByText(/协议 v[123]/)).toHaveCount(0);
     await expect(main.getByText('升级记录', { exact: true })).toBeVisible();
     await expect(
       main.getByRole('button', { name: '回滚最近备份' }),
