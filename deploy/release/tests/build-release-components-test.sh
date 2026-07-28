@@ -92,9 +92,15 @@ set -eu
 printf 'composer' >> "$MALLBASE_COMPONENT_TEST_CALLS"
 printf ' <%s>' "$@" >> "$MALLBASE_COMPONENT_TEST_CALLS"
 printf '\n' >> "$MALLBASE_COMPONENT_TEST_CALLS"
-mkdir -p "$MALLBASE_COMPONENT_TEST_PROJECT/backend/vendor"
+mkdir -p \
+    "$MALLBASE_COMPONENT_TEST_PROJECT/backend/vendor" \
+    "$MALLBASE_COMPONENT_TEST_PROJECT/backend/vendor/topthink/think-swoole/tests/stub/config"
 printf '%s\n' '<?php return true;' \
     > "$MALLBASE_COMPONENT_TEST_PROJECT/backend/vendor/autoload.php"
+printf '%s\n' 'APP_ENV=test' \
+    > "$MALLBASE_COMPONENT_TEST_PROJECT/backend/vendor/topthink/think-swoole/tests/stub/.env"
+printf '%s\n' 'APP_ENV=test' \
+    > "$MALLBASE_COMPONENT_TEST_PROJECT/backend/vendor/topthink/think-swoole/tests/stub/config/.env.production"
 SH
 
 cat > "$MOCK_BIN/release-packager" <<'SH'
@@ -173,6 +179,11 @@ unzip -Z1 "$OUTPUT/mallbase-client-v1.1.0.zip" \
     | grep -Fx client/.mallbase-build-receipt.json >/dev/null
 unzip -Z1 "$OUTPUT/mallbase-vendor-v1.1.0.zip" \
     | grep -Fx vendor/autoload.php >/dev/null
+if unzip -Z1 "$OUTPUT/mallbase-vendor-v1.1.0.zip" \
+    | grep -E '(^|/)\.env($|[./])' >/dev/null; then
+    printf '%s\n' VENDOR_ARCHIVE_CONTAINS_ENVIRONMENT_DATA >&2
+    exit 1
+fi
 
 grep -F 'pnpm <-' "$CALLS" >/dev/null
 grep -F 'npm <--prefix>' "$CALLS" >/dev/null

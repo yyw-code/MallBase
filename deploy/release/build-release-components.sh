@@ -215,10 +215,21 @@ artifact = sys.argv[2]
 output = Path(sys.argv[3])
 epoch = max(315532800, min(int(sys.argv[4]), 4354819198))
 timestamp = time.gmtime(epoch)[:6]
+
+def include_path(path):
+    if artifact != "vendor":
+        return True
+    return all(
+        segment != ".env" and not segment.startswith(".env.")
+        for segment in path.relative_to(source).parts
+    )
+
 files = []
 for path in source.rglob("*"):
     if path.is_symlink():
         raise SystemExit("RELEASE_COMPONENT_SYMLINK_FORBIDDEN")
+    if not include_path(path):
+        continue
     if path.is_file():
         files.append(path)
     elif not path.is_dir():
@@ -239,7 +250,7 @@ def entry(name, mode, directory):
 with zipfile.ZipFile(output, "w", allowZip64=True) as archive:
     archive.writestr(entry(f"{artifact}/", 0o755, True), b"")
     directories = sorted(
-        (path for path in source.rglob("*") if path.is_dir()),
+        (path for path in source.rglob("*") if path.is_dir() and include_path(path)),
         key=lambda path: path.relative_to(source).as_posix(),
     )
     for path in directories:
