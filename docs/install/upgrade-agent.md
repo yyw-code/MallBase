@@ -137,7 +137,7 @@ stdout 始终只有一行稳定 JSON，键顺序固定；stderr 为空：
 
 项目根、`release-files.sha256`、清单列出的普通发布文件及其祖先目录统一由 `mallbase-agent:mallbase-upgrade` 持有。项目根和普通受管祖先目录精确为 `0755`；普通文件按是否包含执行位规范为精确 `0644` 或 `0755`，不保留额外的 group/world 写位，从而符合 Agent securefs 合同并允许 Agent 在同目录创建临时文件后原子替换。`backend/vendor` 是完整包中的受管发布组件。预检不使用递归 `chown`，并明确排除 `data/`、`.env`、backend runtime/uploads/storage/cert、upgrade 运行目录、依赖缓存和构建缓存；这些目录中的既有用户数据不会被递归改所有者。
 
-正式发布不能仅凭 MallBase 仓库中已存在候选文件，就认定它们包含待发布的 Agent 改动。必须先提交 Agent 代码，再在 Agent 仓库使用真实 `VERSION`、`SOURCE_COMMIT` 和 release key 运行 `build-release.sh`；把生成的 `dist/mallbase-agent-linux-amd64`、`dist/mallbase-agent-linux-arm64` 与 `dist/checksums.sha256` 替换到 MallBase 的 `upgrade/bin/`，并由 CI 校验 `dist/agent-manifest.json` 与这些构建产物一致，之后才允许组装 MallBase full ZIP。`agent-manifest.json` 只作 Agent 构建和发布证据，不进入 Agent 运行时包。
+正式发布不能仅凭 MallBase 仓库中已存在候选文件，就认定它们包含待发布的 Agent 改动。必须先提交 Agent 代码，再从干净的 Agent 仓库运行 `scripts/release.sh build`；该入口把真实版本、Agent commit 和 Platform 提交中的公开验签公钥绑定到 `dist/vX.Y.Z/` 四件套。只有两个二进制与 `checksums.sha256` 和该版本目录逐字节一致时，才允许放入 MallBase `upgrade/bin/` 并组装 full ZIP；任一 `cmp` 失败都必须停止发布。`agent-manifest.json` 只作为 Agent Release 的构建证据，不进入 Agent 运行时包。完整命令见 [release-build.md](./release-build.md)。
 
 完整 ZIP 归档态中，两个 Agent 候选固定为 `0755`，`checksums.sha256` 固定为 `0644`。这些 mode 由 MallBase 发布构建器写入 ZIP entry；Platform 只负责验签、生成或传递运行时签名清单与包，保持 schema 1 `manifest.files[]` 和 runtime tar 中候选的 `0755`，并过滤 bootstrap-only 的 `checksums.sha256`。Platform 不在 MallBase 宿主机执行 `chmod`。
 

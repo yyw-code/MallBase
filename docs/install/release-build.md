@@ -15,7 +15,8 @@ Admin、H5 和 PHP 依赖都在维护者本机按需构建，不在远端流水�
 
 1. MallBase、Platform 和 Agent 的改动分别在各自仓库提交并通过测试。
 2. MallBase 的 `.version` 已更新为目标版本，工作区没有未提交文件。
-3. Agent 有改动时，先在 Agent 仓库构建两个 Linux 二进制，再更新 MallBase 的 `upgrade/bin/` 和 `checksums.sha256`。
+3. Agent 有改动时，先按下节从 Agent 的版本化发布目录更新 MallBase
+   `upgrade/bin/`，并确认三项文件逐字节一致。
 4. 分步构建或后续版本发布时，在 Platform 仓库构建
    `release-packager`，并把绝对路径放入环境变量：
 
@@ -24,6 +25,54 @@ export RELEASE_PACKAGER_BIN=/absolute/path/to/release-packager
 ```
 
 发布命令会拒绝相对路径和脏工作区，避免组件回执绑定到错误源码。
+
+## Agent 候选交接
+
+Agent 代码必须先提交，Agent 和 Platform 两个仓库都必须是干净工作区。日常发布
+只使用 Agent 的一键入口；它从指定 Platform 提交读取公开验签公钥，不读取签名
+私钥，也不修改 MallBase 或 Platform：
+
+```bash
+VERSION=1.0.0
+AGENT_ROOT=/absolute/path/to/mallbase-agent
+PLATFORM_ROOT=/absolute/path/to/platform
+
+cd "$AGENT_ROOT"
+./scripts/release.sh build \
+  --version "$VERSION" \
+  --platform-repo "$PLATFORM_ROOT"
+```
+
+成功产物固定在 `dist/vX.Y.Z/`。同一版本目录已经存在时禁止直接重跑；先按 Agent
+发布文档复核现有四件套。复制到 MallBase 时只接收两个二进制和
+`checksums.sha256`，`agent-manifest.json` 留在 Agent Release 中作为构建证据：
+
+```bash
+MALLBASE_ROOT=/absolute/path/to/mall-base
+AGENT_RELEASE="$AGENT_ROOT/dist/v$VERSION"
+
+install -m 0755 \
+  "$AGENT_RELEASE/mallbase-agent-linux-amd64" \
+  "$MALLBASE_ROOT/upgrade/bin/mallbase-agent-linux-amd64"
+install -m 0755 \
+  "$AGENT_RELEASE/mallbase-agent-linux-arm64" \
+  "$MALLBASE_ROOT/upgrade/bin/mallbase-agent-linux-arm64"
+install -m 0644 \
+  "$AGENT_RELEASE/checksums.sha256" \
+  "$MALLBASE_ROOT/upgrade/bin/checksums.sha256"
+
+cmp "$AGENT_RELEASE/mallbase-agent-linux-amd64" \
+  "$MALLBASE_ROOT/upgrade/bin/mallbase-agent-linux-amd64"
+cmp "$AGENT_RELEASE/mallbase-agent-linux-arm64" \
+  "$MALLBASE_ROOT/upgrade/bin/mallbase-agent-linux-arm64"
+cmp "$AGENT_RELEASE/checksums.sha256" \
+  "$MALLBASE_ROOT/upgrade/bin/checksums.sha256"
+```
+
+任一 `cmp` 失败都表示 MallBase 携带的不是本次正式 Agent 产物，必须停止发布。
+三项文件、目标版本的 `.version` 和其他 MallBase 变更提交后，才能运行首版完整包
+命令；否则干净工作区检查会主动拒绝构建。`.version` 中的 `released_at` 应填写
+实际发布时间，不应沿用候选包生成时间。
 
 ## 首版 v1.0.0
 
@@ -119,7 +168,7 @@ deploy/release/release.sh plan \
 计划会明确列出变化文件和必须重新构建的组件。`required_artifacts` 固定从 `admin`、`client`、`vendor`、`agent`、`patch` 中选择；`patch` 由 Platform 生成，不由 MallBase 前端构建脚本生成。
 
 `agent` 也不由 MallBase 组件脚本构建：它来自 Agent 仓库的正式
-`dist/` 产物。目标提交中的 `upgrade/bin/` 必须已经更新；如果计划仍提示
+`dist/vX.Y.Z/` 产物。目标提交中的 `upgrade/bin/` 必须已经更新；如果计划仍提示
 `agent`，发布附件还要带上对应 Agent 构建证据。
 
 数据库迁移不能从 Git diff 推导。确有迁移时，先在维护者本机按固定目录整理成对的正向和逆向 SQL：
