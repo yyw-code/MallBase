@@ -5,7 +5,9 @@ MallBase 的正式发布分为两类产物：
 - 每个版本都有一个 `mallbase-full-vX.Y.Z.zip`，用于首次安装和重新部署。
 - 从第二个版本开始，Platform 根据前后版本差异生成在线升级包；首版不生成升级包。
 
-Admin、H5 和 PHP 依赖都在维护者本机按需构建，不在远端流水线或用户服务器上构建，也不依赖 Docker。完整包和组件包作为 GitHub / 码云 Release 附件上传，不提交到 Git 历史。
+Admin、H5 和 PHP 依赖都在维护者本机按需构建，不在远端流水线或用户服务器上
+构建，也不依赖 Docker。完整包及其 SHA-256 作为 GitHub / 码云 Release 附件；
+组件包和旁车回执只作本地组装输入与发布证据。构建产物都不提交到 Git 历史。
 
 ## 准备
 
@@ -14,7 +16,8 @@ Admin、H5 和 PHP 依赖都在维护者本机按需构建，不在远端流水�
 1. MallBase、Platform 和 Agent 的改动分别在各自仓库提交并通过测试。
 2. MallBase 的 `.version` 已更新为目标版本，工作区没有未提交文件。
 3. Agent 有改动时，先在 Agent 仓库构建两个 Linux 二进制，再更新 MallBase 的 `upgrade/bin/` 和 `checksums.sha256`。
-4. 在 Platform 仓库构建 `release-packager`，并把绝对路径放入环境变量：
+4. 分步构建或后续版本发布时，在 Platform 仓库构建
+   `release-packager`，并把绝对路径放入环境变量：
 
 ```bash
 export RELEASE_PACKAGER_BIN=/absolute/path/to/release-packager
@@ -26,31 +29,72 @@ export RELEASE_PACKAGER_BIN=/absolute/path/to/release-packager
 
 首版没有来源版本，因此只构建完整安装包，不执行 `plan`，也不生成在线升级包。
 
-### 1. 本地构建三个组件
+在 MallBase 根目录执行一条命令：
 
 ```bash
-deploy/release/release.sh build-components \
-  --baseline-version 1.0.0 \
-  --source-ref HEAD \
+./deploy/release/release.sh first-release \
+  --version 1.0.0 \
+  --platform-repo /absolute/path/to/platform \
   --output-dir .codex/work/release/v1.0.0
 ```
 
-脚本会在本机执行：
+`--platform-repo` 必须是干净的 Platform Git 仓库绝对路径。命令会临时构建
+Platform `release-packager`，构建固定使用本地 Go 工具链和只读模块模式；结束后
+删除临时工具，不要求提前设置
+`RELEASE_PACKAGER_BIN`。目标输出目录必须尚不存在；命令会先在同级临时目录
+完成全部构建和校验，成功后再发布为目标目录，失败时不会留下可误认成正式包的
+目标目录。同一目标同时只能运行一个构建，脚本通过相邻的 `.lock` 目录互斥；
+正常退出或中断会自动清理。若进程被强制终止，可能遗留目标旁的 `.lock`、
+`.mallbase-first-release.*` 或系统临时目录下的 `mallbase-first-release.*`。
+应先确认没有对应构建进程，再按本次目标的精确目录名清理，不能使用宽泛匹配。
+成功目录不会被覆盖；需要重跑时应换新目录，或先把原产物归档到其他位置。
+
+命令会在本机依次执行：
 
 - Admin：安装锁定依赖并构建 `frontend/admin`；
 - Client：安装锁定依赖并构建 UniApp H5；
 - Vendor：执行生产模式 Composer 安装；
 - 为三个 ZIP 生成 `<zip>.receipt.json` 旁车回执。
+- 组装 `mallbase-full-v1.0.0.zip` 并复核外层 SHA-256；
+- 把完整包作为受检基线重新校验包内清单、组件、Manifest 和 Agent，确定性重建
+  一次，两份完整包逐字节一致后才发布到目标目录。
 
 组件 ZIP 的固定根目录分别是 `admin/`、`client/`、`vendor/`。
 Admin 和 Client ZIP 内还分别保留
 `.mallbase-build-receipt.json`：内嵌回执绑定完整发布树的前端源码与输出，
 旁车回执绑定独立组件 ZIP 与源码 commit，两者用途不同。
 
-### 2. 组装完整安装包
+首版命令只构建完整安装包，不运行差异计划，不生成 `.mbrelease`，也不会
+提交代码、创建 Tag 或上传附件。正式构建前必须先按 Agent 仓库中的发布操作文档
+完成 Agent 二进制构建、校验和 MallBase `upgrade/bin/` 更新。
+
+成功后需要发布的安装附件是：
+
+```text
+mallbase-full-v1.0.0.zip
+mallbase-full-v1.0.0.zip.sha256
+```
+
+Admin、Client、Vendor ZIP 及其旁车回执是本地组装和核验中间产物，不是
+用户需要分别部署的安装包。
+
+完整包已经包含 PHP 源码、`backend/vendor`、Admin、H5 和升级 Agent；目标服务器不需要 Composer、Node.js 或 Docker。
+
+需要分步排查时，上述命令等价于先运行：
 
 ```bash
-deploy/release/release.sh build-full \
+RELEASE_PACKAGER_BIN=/absolute/path/to/release-packager \
+./deploy/release/release.sh build-components \
+  --baseline-version 1.0.0 \
+  --source-ref HEAD \
+  --output-dir .codex/work/release/v1.0.0
+```
+
+再运行：
+
+```bash
+RELEASE_PACKAGER_BIN=/absolute/path/to/release-packager \
+./deploy/release/release.sh build-full \
   --version 1.0.0 \
   --source-ref HEAD \
   --output-dir .codex/work/release/v1.0.0 \
@@ -58,15 +102,6 @@ deploy/release/release.sh build-full \
   --client-package .codex/work/release/v1.0.0/mallbase-client-v1.0.0.zip \
   --vendor-package .codex/work/release/v1.0.0/mallbase-vendor-v1.0.0.zip
 ```
-
-结果包含：
-
-```text
-mallbase-full-v1.0.0.zip
-mallbase-full-v1.0.0.zip.sha256
-```
-
-完整包已经包含 PHP 源码、`backend/vendor`、Admin、H5 和升级 Agent；目标服务器不需要 Composer、Node.js 或 Docker。
 
 ## 后续版本
 
@@ -143,7 +178,11 @@ deploy/release/release.sh build-full \
 
 ### 4. 生成并发布在线升级包
 
-先在维护者本地使用新旧完整包、计划要求的组件 ZIP、旁车回执和可选迁移目录运行 Platform `release-packager`，生成并签名 schema 1 在线增量包。再把完整包和组件 ZIP 上传为 GitHub/码云 Release 附件，把签名 `.mbrelease` 上传到 Platform。Platform 服务端不读取维护者本地路径，也不重新构建 Admin、H5 或 Vendor。
+先在维护者本地使用新旧完整包、计划要求的组件 ZIP、旁车回执和可选迁移目录
+运行 Platform `release-packager`，生成并签名 schema 1 在线增量包。再把完整包及其
+SHA-256 上传为 GitHub / 码云 Release 附件，把签名 `.mbrelease` 上传到 Platform。
+组件 ZIP 和旁车回执保留为本地构建输入与审计证据，不要求公开上传。Platform
+服务端不读取维护者本地路径，也不重新构建 Admin、H5 或 Vendor。
 
 在线升级包只包含本次变化：
 
