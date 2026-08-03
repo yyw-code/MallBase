@@ -5,6 +5,21 @@ use app\middleware\admin\JwtAuth;
 use app\model\auth\Permission;
 use think\facade\Route;
 
+Route::group('client/config/customer-service', function () {
+    Route::get('catalog', 'catalog')
+        ->name('SystemClientCustomerServiceCatalog')
+        ->option([
+            '_auth' => true,
+            '_permission' => 'SystemClientConfig',
+        ]);
+})->prefix('admin.client.CustomerServiceCatalogController/')
+    ->middleware([JwtAuth::class, CheckPermission::class])
+    ->option([
+        '_auth' => true,
+        '_parent' => 'SystemClientConfig',
+        '_is_show' => 0,
+    ]);
+
 Route::group('client/page', function () {
     Route::get('list', 'list')->name('SystemClientPageList')->option(['_alias' => '页面列表', '_desc' => '获取客户端页面列表', '_auth' => true, '_type' => Permission::TYPE_MENU]);
     Route::get('info/:id', 'info')->name('SystemClientPageInfo')->option(['_alias' => '页面详情', '_desc' => '获取客户端页面详情', '_auth' => true, '_type' => Permission::TYPE_MENU]);
