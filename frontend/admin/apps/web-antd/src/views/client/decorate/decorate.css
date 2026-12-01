@@ -7,9 +7,16 @@
 .decorate-page--editor {
   display: flex;
   flex-direction: column;
-  height: calc(100dvh - 240px);
+  height: max(
+    400px,
+    calc(
+      var(--vben-content-height) - var(--decorate-content-padding-top) -
+        var(--decorate-fixed-footer-height)
+    )
+  );
   min-height: 0;
   overflow: hidden;
+  container: decorate-page / inline-size;
 }
 
 .drag-ghost {
@@ -53,6 +60,7 @@
   display: grid;
   flex: 1;
   grid-template-columns: 248px minmax(420px, 1fr) minmax(460px, 640px);
+  grid-template-rows: minmax(0, 1fr);
   align-items: stretch;
   gap: 12px;
   width: 100%;
@@ -341,27 +349,21 @@
 }
 
 .panel-title {
-  display: flex;
-  align-items: flex-start;
-  justify-content: space-between;
-  gap: 12px;
+  flex: none;
   margin-bottom: 12px;
 }
 
-.panel-title__desc {
-  display: block;
-  margin-top: 4px;
-  font-size: 12px;
-  color: hsl(var(--muted-foreground));
+.decorate-scheme-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+  align-items: center;
+  min-width: 0;
 }
 
-.panel-title__actions {
-  flex-shrink: 0;
-}
-
-.panel-title__add.ant-btn {
-  min-width: 88px;
-  font-weight: 600;
+.decorate-scheme-actions__select {
+  flex: 1 1 112px;
+  min-width: min(112px, 100%);
 }
 
 .scheme-list {
@@ -1650,11 +1652,6 @@
   min-width: 0;
 }
 
-.decorate-editor-summary {
-  flex: 1 1 420px;
-  min-width: 0;
-}
-
 .decorate-theme-title {
   display: flex;
   flex-wrap: wrap;
@@ -1904,24 +1901,49 @@
   margin-bottom: 14px;
 }
 
-@media (max-width: 1320px) {
-  .decorate-page--editor {
-    height: auto;
-    min-height: calc(100dvh - 150px);
-    overflow: visible;
-  }
-
+@container decorate-page (width < 1400px) {
   .decorate-editor {
-    grid-template-columns: 260px minmax(420px, 1fr);
-    overflow: visible;
+    grid-template-columns: 188px minmax(454px, 1fr) minmax(330px, 34%);
+    gap: 10px;
   }
 
   .decorate-editor--floating {
-    grid-template-columns: 260px minmax(430px, 1fr);
+    grid-template-columns: 208px minmax(360px, 1fr) minmax(330px, 40%);
   }
 
   .decorate-editor--tabbar {
-    grid-template-columns: minmax(420px, 1fr) minmax(520px, 600px);
+    grid-template-columns: minmax(420px, 1fr) minmax(330px, 44%);
+  }
+
+  .preview-canvas-panel {
+    padding: 10px;
+  }
+
+  /* 给手机右侧的模块操作按钮留出空间。 */
+  .phone-canvas:has(.client-phone-preview--interactive) {
+    padding-inline: 8px 36px;
+  }
+
+  .phone-canvas .preview-external-title {
+    display: none;
+  }
+
+  .palette-grid {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+
+  .banner-item-row__body {
+    grid-template-columns: 1fr;
+  }
+}
+
+@container decorate-page (width < 992px) {
+  .decorate-editor {
+    grid-template-columns: 188px minmax(0, 1fr);
+    grid-template-rows: none;
+    grid-auto-rows: max-content;
+    align-content: start;
+    overflow-y: auto;
   }
 
   .property-panel {
@@ -1932,43 +1954,53 @@
   .component-library,
   .floating-entry-panel,
   .preview-canvas-panel {
-    min-height: 620px;
-  }
-
-  .property-panel {
-    min-height: 360px;
-  }
-
-  .decorate-editor--tabbar .property-panel {
-    grid-column: auto;
-  }
-
-  .decorate-editor--floating .property-panel {
-    grid-column: 1 / -1;
-  }
-}
-
-@media (max-width: 1180px) {
-  .decorate-top {
-    flex-direction: column;
-  }
-
-  .decorate-editor {
-    grid-template-columns: 1fr;
+    min-height: 400px;
   }
 
   .component-library,
   .floating-entry-panel,
   .property-panel,
-  .preview-canvas-panel {
+  .preview-canvas-panel,
+  :is(.component-library, .floating-entry-panel, .property-panel) .ant-card {
     height: auto;
     max-height: none;
   }
 
   .component-library,
-  .floating-entry-panel,
-  .property-panel {
+  .floating-entry-panel {
     position: static;
+  }
+
+  .decorate-editor--tabbar {
+    grid-template-columns: minmax(0, 1fr);
+  }
+
+  .phone-canvas {
+    container-type: inline-size;
+  }
+
+  .phone-canvas .client-phone-preview__device {
+    max-width: 100cqi;
+  }
+}
+
+@container decorate-page (width < 670px) {
+  .decorate-editor {
+    grid-template-columns: minmax(0, 1fr);
+  }
+
+  .component-library,
+  .floating-entry-panel,
+  .preview-canvas-panel {
+    min-height: 0;
+  }
+
+  :is(.component-library, .floating-entry-panel) {
+    height: 176px;
+  }
+
+  :is(.component-library, .floating-entry-panel) > .ant-card {
+    height: 100%;
   }
 
   .entry-row {
@@ -2008,15 +2040,6 @@
 
   .spacing-side-grid {
     grid-template-columns: 1fr;
-  }
-
-  .banner-item-row__body {
-    grid-template-columns: 1fr;
-  }
-
-  .phone-canvas {
-    min-height: 620px;
-    padding: 12px;
   }
 }
 

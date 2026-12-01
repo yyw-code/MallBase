@@ -1,6 +1,6 @@
 import type { ClientPageApi } from './page';
 
-import { requestClient } from '#/api/request';
+import { publicRequestClient, requestClient } from '#/api/request';
 
 export namespace ClientDecorateApi {
   export type ComponentType =
@@ -44,6 +44,7 @@ export namespace ClientDecorateApi {
 
   export interface TabbarItem {
     activeIcon?: any;
+    enabled?: boolean;
     icon?: any;
     iconPath?: any;
     icon_mode?: 'icon' | 'upload';
@@ -53,6 +54,7 @@ export namespace ClientDecorateApi {
     selected_icon_mode?: 'icon' | 'upload';
     selectedIconPath?: any;
     text: string;
+    visible?: boolean;
   }
 
   export interface TabbarSchemeSchema {
@@ -211,6 +213,18 @@ export namespace ClientDecorateApi {
     };
     sections?: TargetPickerSection[];
   }
+}
+
+/** 获取客户端已生效的底栏，用于后台主题预览。 */
+export function getActiveClientTabbarConfigApi() {
+  const apiBase = new URL(
+    publicRequestClient.getBaseUrl() || '/',
+    window.location.origin,
+  );
+  const endpoint = new URL('/client/api/decorate/config', apiBase);
+  return publicRequestClient.get<{
+    tabbar: { schema: ClientDecorateApi.TabbarSchemeSchema };
+  }>(endpoint.href);
 }
 
 export async function getClientDecorateSchemeListApi(
