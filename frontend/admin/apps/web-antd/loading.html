@@ -1,0 +1,36 @@
+<style data-app-loading="inject-css">
+  #__app-loading__ {
+    position: fixed;
+    inset: 0;
+    z-index: 9999;
+    display: flex;
+    flex-direction: column;
+    gap: 24px;
+    align-items: center;
+    justify-content: center;
+    color: rgb(0 0 0 / 85%);
+    background-color: #f4f7f9;
+  }
+
+  #__app-loading__.hidden {
+    pointer-events: none;
+    visibility: hidden;
+    opacity: 0;
+    transition: all 0.8s ease-out;
+  }
+
+  .dark #__app-loading__ {
+    color: #fff;
+    background-color: #0d0d10;
+  }
+
+  #__app-loading__ .title {
+    font-size: 28px;
+    font-weight: 600;
+    line-height: 1.15;
+  }
+</style>
+<div id="__app-loading__" class="loading">
+  <img src="/mallbase-icon.png" width="64" height="64" alt="" />
+  <div class="title"><%= VITE_APP_TITLE %></div>
+</div>

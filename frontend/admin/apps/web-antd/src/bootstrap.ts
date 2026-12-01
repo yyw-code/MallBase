@@ -141,6 +141,7 @@ async function applyAppMetaFromBackend(): Promise<void> {
   }
 }
 
+/** 初始化后台应用，按给定命名空间加载用户状态并挂载页面。 */
 async function bootstrap(namespace: string) {
   // 先拉取后端应用元数据（覆盖 preferences / favicon）；失败不阻塞
   await applyAppMetaFromBackend();
@@ -186,10 +187,6 @@ async function bootstrap(namespace: string) {
 
   // 配置路由及路由守卫
   app.use(router);
-
-  // 配置Motion插件
-  const { MotionPlugin } = await import('@vben/plugins/motion');
-  app.use(MotionPlugin);
 
   // 动态更新标题
   watchEffect(() => {

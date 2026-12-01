@@ -69,4 +69,3 @@ export const viteCompressPlugin = sourceModule.viteCompressPlugin;
 export const viteDtsPlugin = sourceModule.viteDtsPlugin;
 export const viteHtmlPlugin = sourceModule.viteHtmlPlugin;
 export const viteVisualizerPlugin = sourceModule.viteVisualizerPlugin;
-export const viteVxeTableImportsPlugin = sourceModule.viteVxeTableImportsPlugin;
