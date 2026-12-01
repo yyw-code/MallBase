@@ -235,6 +235,8 @@ php think swoole
 4. 创建管理员账号
 5. 可选导入演示数据
 
+安装完成后，在管理后台「地区管理」在线导入地区数据，或下载地区 SQL 在当前业务库执行，再配置收货地址和地区运费。
+
 如果本地安装页无法正常提交，也可以按 [cli-install.md](./cli-install.md) 使用 `php think install:auto` 执行同一套安装主流程。
 
 ### 11. 重启 Swoole

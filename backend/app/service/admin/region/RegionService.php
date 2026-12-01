@@ -101,16 +101,17 @@ class RegionService extends BaseService
         return true;
     }
 
+    /** 删除锁定的地区子树，并在同一事务内将相关收货地址和运费规则标记失效。 */
     public function delete(int $id): bool
     {
-        $region = $this->model()->find($id);
-        if (!$region) {
-            throw new BusinessException('地区不存在');
-        }
+        return $this->transaction(function () use ($id): bool {
+            $region = $this->model()->lock(true)->find($id);
+            if (!$region) {
+                throw new BusinessException('地区不存在');
+            }
 
-        $subtreeIds = $this->collectSubtreeIds($id);
+            $subtreeIds = $this->collectSubtreeIds($id);
 
-        return $this->transaction(function () use ($subtreeIds) {
             app()->make(UserAddressService::class)
                 ->invalidateByRegionIds($subtreeIds, '关联地区已删除，请执行更新失效数据');
             app()->make(FreightTemplateService::class)
@@ -161,6 +162,8 @@ class RegionService extends BaseService
     }
 
     /**
+     * 从已锁定的根节点逐级锁定并读取子节点，纳入等待行锁期间提交的新地区。
+     *
      * @return array<int, int>
      */
     protected function collectSubtreeIds(int $rootId): array
@@ -171,6 +174,7 @@ class RegionService extends BaseService
         while ($queue !== []) {
             $children = $this->model()
                 ->whereIn('parent_id', $queue)
+                ->lock(true)
                 ->column('id');
 
             $queue = array_values(array_unique(array_map('intval', $children)));

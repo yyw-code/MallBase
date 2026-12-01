@@ -450,7 +450,7 @@ body.complete-mode .container{max-width:1220px}
           </div>
           <div class="entry-panel">
             <div class="entry-panel-title">安装完成后常用入口</div>
-            <p class="entry-panel-subtitle">后台和客户端地址都由后端按当前域名实时返回，避免页面自己猜端口或路径。</p>
+            <p class="done-text">使用收货地址或地区运费前，请在管理后台「地区管理」在线导入地区数据，或下载地区 SQL 在本库执行。</p>
             <div class="entry-panel-actions">
               <button class="btn btn-primary btn-large btn-entry" id="gotoAdminBtn" onclick="enterAdmin('installEntryMsg')">立即进入后台管理</button>
               <button class="btn btn-success btn-large btn-entry" id="gotoClientBtn" onclick="enterClient('installEntryMsg')">进入客户端 H5</button>
@@ -556,7 +556,7 @@ const installStepOrder = [
   { step: 'copy_demo_static', title: '拷贝演示静态资源' },
   { step: 'sync_permissions', title: '同步权限数据' },
   { step: 'sync_setting_permissions', title: '同步系统设置菜单' },
-  { step: 'import_regions', title: '导入地区数据' },
+  { step: 'seed_role_permissions', title: '初始化默认角色权限' },
   { step: 'seed_site_url', title: '写入站点域名' },
   { step: 'verify_default_assets', title: '检查默认静态资源' },
   { step: 'write_lock', title: '写入安装锁' },

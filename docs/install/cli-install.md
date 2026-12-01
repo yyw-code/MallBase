@@ -204,6 +204,7 @@ rm -f backend/runtime/install/install.lock
 [install:auto] - 客户端入口：http://127.0.0.1:8080/client/
 [install:auto] - 数据库：mallbase@127.0.0.1:3306/mallbase
 [install:auto] - Redis：127.0.0.1:6379 DB 0
+[install:auto] 使用收货地址或地区运费前，请在管理后台「地区管理」在线导入地区数据，或下载地区 SQL 在本库执行。
 [install:auto] 安装完成后请尽快修改默认管理员密码。
 [install:auto] 安装完成后请重启 Swoole，让新配置和安装锁生效。
 ```

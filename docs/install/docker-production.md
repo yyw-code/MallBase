@@ -209,7 +209,8 @@ https://mall.example.com/install
 - 从 `/app/install/data/schema` 导入首装 SQL
 - 路由权限同步
 - 设置菜单权限同步
-- 地区数据导入
+
+使用收货地址或地区运费前，请在管理后台「地区管理」在线导入地区，或下载标准地区 SQL 在本库执行。
 
 ### 9. 重启容器
 

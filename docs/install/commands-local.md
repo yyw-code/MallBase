@@ -40,7 +40,7 @@ composer --working-dir backend install --no-dev --optimize-autoloader
 6. 导入 `backend/install/data/schema/*.sql` 表结构。
 7. 创建默认管理员账号 `admin` / `admin123`。
 8. 默认跳过演示数据和演示静态资源；加 `--demo` 时会导入 `backend/install/data/demo/*.sql`，并拷贝 `backend/install/static/demo` 到 `backend/public/static/demo`。
-9. 同步路由权限、系统设置菜单、地区数据和站点域名。
+9. 同步路由权限、系统设置菜单和站点域名。
 10. 检查默认静态资源。
 11. 写入 `backend/runtime/install/install.lock`。
 
@@ -188,6 +188,7 @@ redis-cli -h "${REDIS_HOST}" -p "${REDIS_PORT:-6379}" -n "${REDIS_CACHE_DB:-0}" 
 [install:auto] - 客户端入口：http://127.0.0.1:8080/client/
 [install:auto] - 数据库：mallbase@127.0.0.1:3306/mallbase
 [install:auto] - Redis：127.0.0.1:6379 DB 0
+[install:auto] 使用收货地址或地区运费前，请在管理后台「地区管理」在线导入地区数据，或下载地区 SQL 在本库执行。
 [install:auto] 安装完成后请尽快修改默认管理员密码。
 [install:auto] 安装完成后请重启 Swoole，让新配置和安装锁生效。
 ```

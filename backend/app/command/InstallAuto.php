@@ -70,7 +70,7 @@ class InstallAuto extends Command
         'copy_demo_static',
         'sync_permissions',
         'sync_setting_permissions',
-        'import_regions',
+        'seed_role_permissions',
         'seed_site_url',
         'verify_default_assets',
         'write_lock',
@@ -157,6 +157,7 @@ class InstallAuto extends Command
     }
 
     /**
+     * 输出安装结果、入口和初始化收货地址地区库的下一步。
      * @param array<string, mixed> $params
      */
     private function printSuccessSummary(array $params, Output $output): void
@@ -191,6 +192,7 @@ class InstallAuto extends Command
             (string) ($params['redis_port'] ?? ''),
             (string) ($params['redis_db'] ?? '')
         ));
+        $output->writeln('<comment>[install:auto] 使用收货地址或地区运费前，请在管理后台「地区管理」在线导入地区数据，或下载地区 SQL 在本库执行。</comment>');
         $output->writeln('<comment>[install:auto] 安装完成后请尽快修改默认管理员密码。</comment>');
         $output->writeln('<comment>[install:auto] 安装完成后请重启 Swoole，让新配置和安装锁生效。</comment>');
     }

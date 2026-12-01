@@ -4,7 +4,6 @@ declare(strict_types=1);
 
 namespace app\service\install;
 
-use app\service\RegionImportService;
 use app\service\admin\setting\SettingService;
 use mall_base\base\BaseModel;
 use mall_base\base\BaseService;
@@ -38,7 +37,6 @@ class InstallService extends BaseService
         'sync_permissions'         => '同步路由权限',
         'sync_setting_permissions' => '同步系统设置菜单',
         'seed_role_permissions'    => '初始化默认角色权限',
-        'import_regions'           => '导入地区数据',
         'seed_site_url'            => '写入站点域名',
         'verify_default_assets'    => '检查默认静态资源',
         'write_lock'               => '写入安装锁',
@@ -1397,55 +1395,6 @@ class InstallService extends BaseService
             $message = '默认角色权限初始化失败：' . $e->getMessage();
             $emit('seed_role_permissions', 'error', $message);
             return $this->buildFailureResponse('seed_role_permissions', $message, $steps);
-        }
-
-        try {
-            $emit('import_regions', 'running', '正在导入地区数据…');
-            $regionProgress = [
-                'processed' => 0,
-                'total'     => 0,
-                'imported'  => 0,
-                'updated'   => 0,
-                'percent'   => 0,
-            ];
-            $imported = app()->make(RegionImportService::class)
-                ->importFromFile(
-                    $this->installDataPath('region') . DIRECTORY_SEPARATOR . 'pcas-code.json',
-                    false,
-                    function (array $progress) use (&$regionProgress, $emit): void {
-                        $regionProgress = $progress;
-                        $processed = (int) ($progress['processed'] ?? 0);
-                        $total = (int) ($progress['total'] ?? 0);
-                        $percent = (int) ($progress['percent'] ?? 0);
-                        $importedCount = (int) ($progress['imported'] ?? 0);
-                        $updatedCount = (int) ($progress['updated'] ?? 0);
-                        $message = $total > 0
-                            ? sprintf(
-                                '正在导入地区数据：%d/%d（%d%%），新增 %d，更新 %d',
-                                $processed,
-                                $total,
-                                $percent,
-                                $importedCount,
-                                $updatedCount
-                            )
-                            : '正在导入地区数据…';
-
-                        $emit('import_regions', 'running', $message, ['progress' => $progress]);
-                    }
-                );
-            $processed = (int) ($regionProgress['processed'] ?? 0);
-            $updated = (int) ($regionProgress['updated'] ?? 0);
-            $total = (int) ($regionProgress['total'] ?? 0);
-            $emit(
-                'import_regions',
-                'success',
-                sprintf('地区数据已导入（共处理 %d/%d 条，新增 %d，更新 %d）', $processed, $total, $imported, $updated),
-                ['progress' => array_merge($regionProgress, ['percent' => 100])]
-            );
-        } catch (\Throwable $e) {
-            $message = '地区数据导入失败：' . $e->getMessage();
-            $emit('import_regions', 'error', $message);
-            return $this->buildFailureResponse('import_regions', $message, $steps);
         }
 
         try {
