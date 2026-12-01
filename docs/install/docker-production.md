@@ -113,10 +113,10 @@ sh deploy/upload-frontend.sh \
 
 ### 5. 准备持久目录并启动后端角色
 
-干净检出后必须先执行宿主机预检。该脚本会校验 Agent 二进制文件，并创建 `upgrade/` 共享工作目录和 `data/backend/` 业务数据目录：
+首次部署时，用宿主机预检创建 `data/backend/` 业务数据目录并交给容器用户 `10000:10000`。预检由能修改挂载目录所有权的宿主机用户执行。
 
 ```bash
-sh deploy/docker/host-preflight.sh
+sudo sh deploy/docker/host-preflight.sh
 ```
 
 `docker-compose.yml` 对这些 bind 目录禁用了自动创建。跳过预检时，Compose 会因源目录不存在而拒绝启动。
@@ -152,11 +152,35 @@ docker compose up -d
 | `data/backend/cert` | `/app/storage/cert` | bind 目录 | 支付等业务证书。 |
 | `data/backend/demo` | `/app/public/static/demo` | bind 目录 | 演示素材。 |
 | `data/backend/public-storage` | `/app/public/storage` | bind 目录 | public storage 业务文件。 |
-| `upgrade/config`、`upgrade/run`、`upgrade/jobs`、`upgrade/backups` | `/app/upgrade/...` | bind 目录 | PHP 与宿主机 Go 升级程序的共享工作区。 |
 
-生产 compose 不挂载 `/workspace`，也不会把服务器上的项目根目录映射进容器。重建镜像后，代码来自新镜像；运行时数据和上传文件继续由两个命名 volume 保留。
+重建镜像后，代码来自新镜像。运行时数据和上传文件由两个命名卷保留。旧部署若使用了自定义组 ID，在根 `.env` 把旧的 `MALLBASE_UPGRADE_SHARED_GID` 值填入 `MALLBASE_BACKEND_GID`，预检和容器运行会采用同一组 ID。
 
 如果生产环境选择 Nginx 直接托管静态资源，前端文件在宿主机 Nginx 目录；如果选择所有请求统一代理到 Swoole，需要确保前端产物已经进入镜像，或额外挂载到容器内 `/app/public/admin` 和 `/app/public/client`。
+
+### 已有 Docker 站点手工更新
+
+备份数据库、根 `.env`、`data/backend/` 和两个命名卷。保留旧源码目录、镜像和 Nginx 配置。在旧站点确认升级任务都已执行完毕后，停用旧 Agent 的 systemd 路径监听单元和服务，归档 `upgrade/` 下的任务记录和备份。切换前在旧项目目录执行 `docker compose stop backend queue cron`，保留原容器和数据卷。
+
+用核验过的完整包解压出新目录，使用原 `.env`、业务数据目录和卷名。原来同步到宿主机的管理端和 H5 静态文件按新包版本同步。生成新镜像后，在启动新版本 HTTP 服务前导入旧实例身份。根目录和文件路径按服务器实况替换。
+
+```bash
+cd /srv/mallbase-new
+sudo sh deploy/docker/host-preflight.sh
+docker compose build backend
+
+instance_copy_dir=$(mktemp -d)
+trap 'sudo rm -f "$instance_copy_dir/instance.json"; rmdir "$instance_copy_dir"' EXIT
+sudo install -m 0600 -o 10000 \
+  /srv/mallbase-old/upgrade/config/instance.json "$instance_copy_dir/instance.json"
+
+docker compose run --rm --no-deps \
+  -v "$instance_copy_dir/instance.json:/tmp/mallbase-instance.json:ro" \
+  --entrypoint php backend think platform:import-instance /tmp/mallbase-instance.json
+```
+
+只在旧版存在实例配置时执行导入，确认导入成功后继续。根据目标版本的发布说明执行随版本提供的业务数据库迁移。同步后台菜单权限前，先执行 `php think sync:permissions --preview` 核对待清理项目。使用新配置启动 HTTP、队列和定时任务，并验证后台菜单及常用接口。
+
+需要回退时，切回此前备份的源码、镜像和 Nginx 配置。若已执行数据库迁移，按该版本回退说明恢复相匹配的数据库。保留新旧版本的业务数据备份。
 
 ### 7. 配置宿主机 Nginx
 
@@ -168,7 +192,7 @@ sudo nginx -t
 sudo systemctl reload nginx
 ```
 
-路径规则与示例配置见 [nginx-reverse-proxy.md](./nginx-reverse-proxy.md)。
+更新已有站点时，移除原配置中的 `/upgrade/` 反向代理。路径规则与示例配置见 [nginx-reverse-proxy.md](./nginx-reverse-proxy.md)。
 
 ### 8. 访问安装向导
 

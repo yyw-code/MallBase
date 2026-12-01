@@ -12,7 +12,8 @@ Thumbs.db
 /.buildpath
 /.project
 public/docs
-public/uploads
+public/uploads/*
+!public/uploads/.gitkeep
 public/admin
 public/client
 public/h5
@@ -23,3 +24,7 @@ public/static/demo/*
 !public/static/demo/README.md
 
 install/data/upgrade
+
+# 宝塔生成的本地站点文件
+/public/.user.ini
+/public/404.html

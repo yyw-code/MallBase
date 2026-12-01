@@ -85,36 +85,9 @@ services:
       TZ: Asia/Shanghai
       MALLBASE_RUNTIME_MODE: development
       MALLBASE_BACKEND_ENV_PATH: /app/.mallbase-env/backend.env
-      MALLBASE_UPGRADE_ROOT: /app/upgrade
     volumes:
       - ./backend:/app
       - ./.version:/.version:ro
-      - type: bind
-        source: ./upgrade/bin
-        target: /app/upgrade/bin
-        read_only: true
-        bind:
-          create_host_path: false
-      - type: bind
-        source: ./upgrade/config
-        target: /app/upgrade/config
-        bind:
-          create_host_path: true
-      - type: bind
-        source: ./upgrade/run
-        target: /app/upgrade/run
-        bind:
-          create_host_path: true
-      - type: bind
-        source: ./upgrade/jobs
-        target: /app/upgrade/jobs
-        bind:
-          create_host_path: true
-      - type: bind
-        source: ./upgrade/backups
-        target: /app/upgrade/backups
-        bind:
-          create_host_path: true
     command: php think install:auto
     restart: "no"
     depends_on:
@@ -145,36 +118,9 @@ services:
       TZ: Asia/Shanghai
       MALLBASE_RUNTIME_MODE: development
       MALLBASE_BACKEND_ENV_PATH: /app/.mallbase-env/backend.env
-      MALLBASE_UPGRADE_ROOT: /app/upgrade
     volumes:
       - ./backend:/app
       - ./.version:/.version:ro
-      - type: bind
-        source: ./upgrade/bin
-        target: /app/upgrade/bin
-        read_only: true
-        bind:
-          create_host_path: false
-      - type: bind
-        source: ./upgrade/config
-        target: /app/upgrade/config
-        bind:
-          create_host_path: true
-      - type: bind
-        source: ./upgrade/run
-        target: /app/upgrade/run
-        bind:
-          create_host_path: true
-      - type: bind
-        source: ./upgrade/jobs
-        target: /app/upgrade/jobs
-        bind:
-          create_host_path: true
-      - type: bind
-        source: ./upgrade/backups
-        target: /app/upgrade/backups
-        bind:
-          create_host_path: true
     depends_on:
       ensure-env:
         condition: service_completed_successfully

@@ -59,6 +59,7 @@ class InstallAuto extends Command
      * @var array<int, string>
      */
     private const PROGRESS_STEPS = [
+        'environment',
         'db_test',
         'redis_test',
         'write_env',
@@ -94,6 +95,7 @@ class InstallAuto extends Command
             return 0;
         }
 
+        $output->writeln('<comment>[install:auto] 安装后会低频上报安装、版本与活跃端统计。可将 install.lock 中的 platform.disabled 设为 true 关闭，详见 docs/privacy.md。</comment>');
         $output->writeln('<info>[install:auto] 开始自动安装…</info>');
         $output->writeln('<comment>[install:auto] env 来源：' . $envSourceSummary . '</comment>');
 

@@ -348,6 +348,7 @@ class InstallService extends BaseService
         return $default;
     }
 
+    /** 检查安装使用的 PHP 扩展、子进程能力和目录，并指出不满足的要求。 */
     public function checkEnvironment(): array
     {
         $items = [];
@@ -373,11 +374,12 @@ class InstallService extends BaseService
             'pass'     => extension_loaded('pdo_mysql'),
         ];
 
+        $redisVersion = $this->redisExtensionVersion();
         $items[] = [
             'name'     => 'Redis 扩展',
-            'required' => '已安装',
-            'current'  => extension_loaded('redis') ? phpversion('redis') : '未安装',
-            'pass'     => extension_loaded('redis'),
+            'required' => 'phpredis >= 6.1.0',
+            'current'  => $redisVersion ?: '未安装',
+            'pass'     => $redisVersion !== false && version_compare($redisVersion, '6.1.0', '>='),
         ];
 
         $items[] = [
@@ -471,11 +473,12 @@ class InstallService extends BaseService
             'pass'     => $publicReadable,
         ];
 
-        $uploadsWritable = is_dir($paths['uploads']) && is_writable($paths['uploads']);
+        $uploadsDirectory = is_dir($paths['uploads']);
+        $uploadsWritable = $uploadsDirectory && is_writable($paths['uploads']);
         $items[] = [
             'name'     => 'public/uploads 目录可写',
             'required' => '可写',
-            'current'  => $uploadsWritable ? '可写' : '不可写',
+            'current'  => $uploadsWritable ? '可写' : ($uploadsDirectory ? '目录不可写，请为 PHP 运行用户授予写权限' : '缺少目录，请创建 backend/public/uploads'),
             'pass'     => $uploadsWritable,
         ];
 
@@ -732,6 +735,13 @@ class InstallService extends BaseService
         return $this->installLockDirectoryReady($path);
     }
 
+    /** 返回当前 PHP 实际加载的 Redis 扩展版本，未加载时返回 false。 */
+    protected function redisExtensionVersion(): string|false
+    {
+        return phpversion('redis');
+    }
+
+    /** 检查安装配置、目标库和建表权限。目标库不存在时尝试创建，只在空库中探测写权限。 */
     public function testDatabase(array $config): array
     {
         try {
@@ -740,6 +750,15 @@ class InstallService extends BaseService
                 return [
                     'success' => false,
                     'message' => '数据库名只能包含字母、数字和下划线',
+                    'detail'  => null,
+                ];
+            }
+
+            $prefix = $this->resolveInstallEnvValue('DB_PREFIX', $this->readRootEnvFile(), $this->readBackendEnvFile(), $this->isRunningInContainer());
+            if ($prefix !== '' && $prefix !== 'mb_') {
+                return [
+                    'success' => false,
+                    'message' => '安装 SQL 使用固定表前缀 mb_，请将安装环境中的 DB_PREFIX 改为 mb_ 后重试。',
                     'detail'  => null,
                 ];
             }
@@ -803,7 +822,7 @@ class InstallService extends BaseService
             if (!$dbCreated && $isEmpty) {
                 $message = '连接成功，目标数据库为空，可以继续安装';
             } elseif (!$isEmpty) {
-                $message = sprintf('连接成功，但目标数据库已有 %d 张表，请切换到空数据库后再安装', $tableCount);
+                $message = sprintf('数据库校验未通过：目标库 %s 已有 %d 张表，全新安装需要空库。如上次安装中断，请先核实这些表的来源；需要在原库重试时，请先用安装前的备份恢复并确认库为空。', $dbName, $tableCount);
             }
 
             return [
@@ -1122,6 +1141,7 @@ class InstallService extends BaseService
         return '';
     }
 
+    /** 执行全新安装并报告各步骤结果，创建业务表和管理员，成功后写入安装锁。 */
     public function execute(array $params, ?callable $progress = null): array
     {
         $steps = [];
@@ -1157,7 +1177,7 @@ class InstallService extends BaseService
                 if (is_array($item) && ($item['pass'] ?? false) !== true) {
                     $name = trim((string) ($item['name'] ?? ''));
                     if ($name !== '') {
-                        $failedNames[] = $name;
+                        $failedNames[] = sprintf('%s（要求 %s，当前 %s）', $name, $item['required'], $item['current']);
                     }
                 }
             }
@@ -1247,6 +1267,7 @@ class InstallService extends BaseService
                 'DB_PASS'                => $dbConfig['pass'],
                 'DB_PORT'                => (string) $dbConfig['port'],
                 'DB_CHARSET'             => 'utf8mb4',
+                'DB_PREFIX'              => 'mb_',
                 'REDIS_HOST'             => $redisConfig['host'],
                 'REDIS_PORT'             => (string) $redisConfig['port'],
                 'REDIS_CACHE_DB'         => (string) $redisConfig['db'],
@@ -1679,6 +1700,7 @@ class InstallService extends BaseService
             'DB_NAME',
             'DB_USER',
             'DB_PASS',
+            'DB_PREFIX',
             'REDIS_HOST',
             'REDIS_PORT',
             'REDIS_CACHE_DB',

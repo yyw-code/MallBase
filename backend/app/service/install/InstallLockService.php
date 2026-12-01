@@ -102,6 +102,7 @@ final class InstallLockService
     /**
      * @return array{
      *     instance_id?: string,
+     *     activation_secret?: string,
      *     token?: string,
      *     last_report_at?: int,
      *     next_report_after?: int,
@@ -142,6 +143,38 @@ final class InstallLockService
         return is_array($platform) ? $platform : [];
     }
 
+    /**
+     * 导入已校验的 Agent 统计状态。重复导入保留 PHP 已取得的更新状态。
+     *
+     * @param array<string, mixed> $agentState
+     */
+    public function importPlatformState(array $agentState): void
+    {
+        $this->updateLockInfo(function (array $info) use ($agentState): array {
+            $current = $this->normalizePlatformState($info[self::PLATFORM_KEY] ?? []);
+            if (isset($current['instance_id']) && $current['instance_id'] !== $agentState['instance_id']) {
+                throw new \RuntimeException('PLATFORM_INSTANCE_CONFLICT');
+            }
+            if (!empty($current['token']) && !empty($agentState['token']) && $current['token'] !== $agentState['token']) {
+                throw new \RuntimeException('PLATFORM_INSTANCE_CONFLICT');
+            }
+
+            $fields = empty($current['token']) ? array_merge($current, $agentState) : array_merge($agentState, $current);
+            $components = $current['components'] ?? [];
+            foreach ($agentState['components'] ?? [] as $type => $time) {
+                $components[$type] = max($time, $components[$type] ?? 0);
+            }
+            $fields['components'] = $components;
+            $fields['disabled'] = ($current['disabled'] ?? false) || ($agentState['disabled'] ?? false);
+            $info[self::PLATFORM_KEY] = $this->normalizePlatformState($fields);
+
+            return $info;
+        }, false);
+    }
+
+    /**
+     * 并发请求共享一个低频上报窗口，并预留失败重试间隔。
+     */
     public function reservePlatformReportWindow(int $now, int $interval): bool
     {
         $reserved = false;
@@ -722,6 +755,10 @@ final class InstallLockService
             if (isset($state[$key]) && trim((string) $state[$key]) !== '') {
                 $normalized[$key] = trim((string) $state[$key]);
             }
+        }
+
+        if (isset($state['activation_secret']) && is_string($state['activation_secret'])) {
+            $normalized['activation_secret'] = $state['activation_secret'];
         }
 
         foreach (['last_report_at', 'next_report_after', 'last_report_error_at'] as $key) {

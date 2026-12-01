@@ -20,8 +20,7 @@ backend/public/storage
 backend/public/uploads
 /data/
 
-# Host-only Agent state and deployment credentials never enter a Docker build
-# context.
+# Exclude deployment credentials and historical upgrade data from build context.
 upgrade
 .env
 .env.*
@@ -37,4 +36,3 @@ frontend/admin/node_modules
 frontend/admin/.turbo
 frontend/admin/apps/*/dist
 frontend/admin/apps/*/dist.zip
-frontend/admin/playground

@@ -6,10 +6,9 @@
 #
 # 本脚本负责：
 #   1. 创建宿主机挂载目录 data/mysql 与 data/redis
-#   2. 创建 upgrade 下 PHP / Agent 共享的运行目录
-#   3. 创建 backend 下开发容器需要的运行配置、运行态与演示素材目录
-#   4. 将目录权限修复为对应容器用户可写
-#   5. 在容器启动前尽早发现宿主机目录无法写入的问题
+#   2. 创建 backend 下开发容器需要的运行配置、运行态与演示素材目录
+#   3. 将目录权限修复为对应容器用户可写
+#   4. 在容器启动前尽早发现宿主机目录无法写入的问题
 # ============================================================
 set -eu
 
@@ -61,24 +60,6 @@ prepare_dir() {
         exit 1
     fi
     rm -f "$marker"
-}
-
-prepare_upgrade_dir() {
-    name=$1
-    path="${WORKDIR}/${name}"
-
-    echo ">>> [prepare-data-dirs] 准备 ${name}"
-    mkdir -p "$path"
-
-    echo ">>> [prepare-data-dirs] 修复 ${name} 权限为 ${MALLBASE_DEV_UID}:${MALLBASE_DEV_GID} / 2770"
-    # 只修正共享目录本身，不递归改动已有任务、配置或备份文件。
-    chown "${MALLBASE_DEV_UID}:${MALLBASE_DEV_GID}" "$path"
-    chmod 2770 "$path"
-
-    if [ ! -d "$path" ]; then
-        echo ">>> [prepare-data-dirs] 致命错误：${name} 不是有效目录"
-        exit 1
-    fi
 }
 
 prepare_backend_dir() {
@@ -164,11 +145,6 @@ prepare_backend_state_file() {
 
 prepare_dir "data/mysql"
 prepare_dir "data/redis"
-prepare_upgrade_dir "upgrade/config"
-prepare_upgrade_dir "upgrade/run"
-prepare_upgrade_dir "upgrade/run/requests"
-prepare_upgrade_dir "upgrade/jobs"
-prepare_upgrade_dir "upgrade/backups"
 prepare_backend_dir "backend/runtime"
 prepare_backend_dir "backend/runtime/install"
 prepare_backend_state_file "backend/runtime/install/install.lock"

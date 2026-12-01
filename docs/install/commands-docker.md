@@ -31,7 +31,7 @@ docker compose -f docker-compose.dev.yml up -d
 适用：方式四。
 
 ```bash
-sh deploy/docker/host-preflight.sh
+sudo sh deploy/docker/host-preflight.sh
 docker compose up -d --build
 ```
 

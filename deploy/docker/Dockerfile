@@ -35,8 +35,7 @@ RUN apk add --no-cache \
         opcache \
     && rm -rf /var/cache/apk/*
 
-# 生产业务进程使用固定、无特权身份。宿主机 Agent 使用独立 UID，
-# 共享目录通过 Compose 追加宿主机共享 GID，不让 PHP 以 root 运行。
+# 生产业务进程以无特权用户运行。
 RUN addgroup -g "$MALLBASE_APP_GID" -S mallbase \
     && adduser -u "$MALLBASE_APP_UID" -S -D -H -G mallbase mallbase
 

@@ -4,7 +4,6 @@ declare(strict_types=1);
 
 namespace app\cron;
 
-use app\service\upgrade\SimpleUpgradeGate;
 use mall_base\log\Logger;
 use Throwable;
 
@@ -12,11 +11,13 @@ class CronManager
 {
     protected int $onlyWorkerId;
 
-    public function __construct(private readonly ?SimpleUpgradeGate $simpleGate = null)
+    /** 初始化允许注册定时任务的 Worker 编号。 */
+    public function __construct()
     {
         $this->onlyWorkerId = $this->configuredOnlyWorkerId();
     }
 
+    /** 已安装且启用定时任务时，在指定 Worker 中注册任务。 */
     public function boot(int $workerId, callable $runInSandbox): void
     {
         if ($workerId !== $this->onlyWorkerId) {
@@ -41,38 +42,12 @@ class CronManager
             try {
                 /** @var CronTaskInterface $task */
                 $task = $this->resolveTask($taskDefinition);
-                $task->register($this->guardedSandbox($runInSandbox, $taskClass));
+                $task->register($runInSandbox);
                 $log?->withData(['task' => $taskClass])->success('Task registered');
             } catch (Throwable $exception) {
                 $log?->withData(['task' => $taskClass])->exception($exception, 'Task register failed');
             }
         }
-    }
-
-    private function guardedSandbox(callable $runInSandbox, string $taskClass): callable
-    {
-        if ($this->simpleGate === null) {
-            return $runInSandbox;
-        }
-
-        return function (callable $callback) use ($runInSandbox, $taskClass): void {
-            try {
-                $lease = $this->simpleGate?->tryEnter();
-            } catch (Throwable $exception) {
-                $this->logger()?->withData(['task' => $taskClass])
-                    ->exception($exception, 'Cron upgrade gate unavailable');
-
-                return;
-            }
-            if ($lease === null) {
-                return;
-            }
-            try {
-                $runInSandbox($callback);
-            } finally {
-                $lease->release();
-            }
-        };
     }
 
     protected function configuredOnlyWorkerId(): int
