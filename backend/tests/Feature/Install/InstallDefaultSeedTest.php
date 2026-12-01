@@ -114,7 +114,8 @@ final class InstallDefaultSeedTest extends TestCase
         $this->assertNotSame('', trim((string) $siteUrlValue), 'site_url 应在安装时被 seed 为非空（默认当前 host）');
     }
 
-    public function testRegionsAreAvailableAfterInstall(): void
+    /** 地区接口对新装的空库和已初始化的四级地区库均返回合法列表。 */
+    public function testRegionChildrenExposeTopLevelRecordsWhenPresent(): void
     {
         $token = $this->loginAndGetToken();
         if ($token === null) {
@@ -132,13 +133,14 @@ final class InstallDefaultSeedTest extends TestCase
             $this->markTestSkipped('后端接口不可达。');
         }
 
-        if (($response['code'] ?? null) !== 200) {
-            $this->markTestSkipped('region/children 未返回 200。');
-        }
-
-        $data = $response['data'] ?? [];
+        $this->assertSame(200, $response['code'] ?? null);
+        $data = $response['data'] ?? null;
         $this->assertIsArray($data);
-        $this->assertNotEmpty($data, '安装完成后顶级地区数据不应为空');
+        foreach ($data as $province) {
+            $this->assertSame(1, (int) $province['level']);
+            $this->assertSame(0, (int) $province['parent_id']);
+            $this->assertNotSame('', (string) $province['code']);
+        }
     }
 
     /**

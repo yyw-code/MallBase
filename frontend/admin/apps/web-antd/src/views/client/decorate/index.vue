@@ -13,6 +13,8 @@ import {
 } from 'vue';
 import { useRoute, useRouter } from 'vue-router';
 
+import { preferences } from '@vben/preferences';
+
 import { message, Modal } from 'ant-design-vue';
 
 import {
@@ -28,9 +30,17 @@ import {
 } from '#/api/client';
 import { getGoodsCategoryTreeApi, getGoodsListApi } from '#/api/goods';
 
+import {
+  getTabbarStaticImagePath,
+  resolveTabbarStaticImageUrl,
+} from '../components/tabbar-preview-assets';
 import DecorateEditor from './components/DecorateEditor.vue';
 import DecorateSchemeList from './components/DecorateSchemeList.vue';
-import { resolvePreviewImageUrl } from './utils/previewImage';
+import {
+  serializeDecorationMedia,
+  toDecorationAssetValue,
+} from './utils/decorationMedia';
+import { toDecorationEditorImage } from './utils/previewImage';
 
 defineOptions({ name: 'ClientDecorateManagement' });
 
@@ -71,13 +81,6 @@ type FloatingConfig = {
     size: number;
   };
 };
-type UploadFileInfo = {
-  full_url?: string;
-  fullUrl?: string;
-  name?: string;
-  url?: number | string;
-};
-
 const DEFAULT_THEME_TOKENS = {
   colorBg: '#ffffff',
   colorBgSecondary: '#faf8ff',
@@ -373,73 +376,15 @@ const createDecorateAssetFile = (url: string, name: string) => ({
   url,
 });
 
-const extractUploadName = (value: string) => {
-  const cleanValue = value.split('?')[0] || value;
-  const name = decodeURIComponent(cleanValue.split('/').pop() || '');
-  return name || '图片';
-};
-
-const normalizeEditorUploadImage = (value: any) => {
-  if (!value) return '';
-  if (typeof value === 'number') {
-    return normalizeEditorUploadImage(String(value));
-  }
-  if (typeof value === 'string') {
-    const fullUrl = resolvePreviewImageUrl(value);
-    return {
-      full_url: fullUrl,
-      name: extractUploadName(fullUrl || value),
-      url: value,
-    };
-  }
-  if (typeof value === 'object') {
-    const url =
-      value.url ||
-      value.path ||
-      value.image ||
-      value.src ||
-      value.response?.url ||
-      value.asset_id ||
-      '';
-    if (!url) return '';
-    const fullUrl =
-      value.full_url ||
-      value.fullUrl ||
-      value.response?.full_url ||
-      value.response?.fullUrl ||
-      value.preview_url ||
-      value.previewUrl ||
-      resolvePreviewImageUrl(url) ||
-      '';
-    return {
-      ...value,
-      full_url: fullUrl,
-      name:
-        value.name ||
-        value.original_name ||
-        extractUploadName(String(fullUrl || url)),
-      url: String(url),
-    };
-  }
-  return '';
-};
+/** 回填图片字段并沿用清空控件时的空串。 */
+const normalizeEditorUploadImage = (value: unknown, previewUrl?: unknown) =>
+  toDecorationEditorImage(value, previewUrl) || '';
 
 const DEFAULT_BANNER_IMAGE_BY_INDEX = [
   createDecorateAssetFile('1001', 'decorate-banner-market.png'),
   createDecorateAssetFile('1002', 'decorate-banner-member.png'),
   createDecorateAssetFile('1003', 'decorate-banner-home.png'),
 ];
-
-const LEGACY_DEFAULT_BANNER_IDS = new Set(['6', '7', '8', '41']);
-const LEGACY_DEFAULT_NAV_IDS = new Set([
-  '15',
-  '16',
-  '20',
-  '23',
-  '40',
-  '46',
-  '47',
-]);
 
 const DEFAULT_BANNER_ITEMS = [
   {
@@ -566,23 +511,24 @@ const getDefaultNavImage = (item: any, fallback = '') => {
   return fallback;
 };
 
+/** 回填导航图片，兼容旧字段及内置 SVG 占位图。 */
 const normalizeNavImageValue = (item: any, defaultItem: any) => {
   const image =
-    item?.image ||
-    item?.image_url ||
-    item?.imageUrl ||
-    item?.full_url ||
-    item?.fullUrl ||
-    '';
-  const imageUrl =
-    typeof image === 'object' ? String(image.url || image.asset_id || '') : '';
-  if (
-    (typeof image === 'string' && image.startsWith('data:image/svg')) ||
-    LEGACY_DEFAULT_NAV_IDS.has(String(image || imageUrl))
-  ) {
+    item?.image ??
+    item?.image_id ??
+    item?.imageId ??
+    item?.image_url ??
+    item?.imageUrl;
+  if (typeof image === 'string' && image.startsWith('data:image/svg')) {
     return getDefaultNavImage(item, defaultItem.image);
   }
-  return image || getDefaultNavImage(item, defaultItem.image);
+  return normalizeEditorUploadImage(
+    image ?? getDefaultNavImage(item, defaultItem.image),
+    item?.image_full_url ??
+      item?.imageFullUrl ??
+      item?.full_url ??
+      item?.fullUrl,
+  );
 };
 
 const DEFAULT_NAV_ITEMS = [
@@ -713,7 +659,6 @@ const selectedIndex = ref(0);
 const selectedSchemeId = ref<null | number>(null);
 const schemeSettingsOpen = ref(false);
 const schemeList = ref<ClientDecorateApi.SchemeItem[]>([]);
-const schemeListTotal = ref(0);
 const themeList = ref<ClientThemeApi.ThemeItem[]>([]);
 const previewCategoryTree = ref<GoodsCategoryApi.CategoryItem[]>([]);
 const previewGoods = ref<GoodsApi.GoodsItem | null>(null);
@@ -802,6 +747,7 @@ const normalizePageSpacingNumber = (value: unknown, fallback = 0) => {
   return Math.max(0, Math.round(numberValue));
 };
 
+/** 回填页面布局和背景素材，兼容历史字段及独立的预览 URL。 */
 const normalizePageStyle = (value: any, type: ClientDecorateApi.SchemeType) => {
   const defaults = getDefaultPageStyle(type);
   const paddingX = normalizePageSpacingNumber(
@@ -847,15 +793,8 @@ const normalizePageStyle = (value: any, type: ClientDecorateApi.SchemeType) => {
         value?.background_mode ??
         defaults.backgroundMode,
       background_image: normalizeEditorUploadImage(
-        value?.background_image && typeof value.background_image !== 'object'
-          ? {
-              full_url:
-                value?.background_image_full_url ||
-                value?.backgroundImageFullUrl ||
-                '',
-              url: value.background_image,
-            }
-          : (value?.background_image ?? value?.backgroundImage ?? ''),
+        value?.background_image ?? value?.backgroundImage,
+        value?.background_image_full_url ?? value?.backgroundImageFullUrl,
       ),
       padding:
         paddingTop === paddingRight &&
@@ -1013,12 +952,6 @@ const currentScheme = computed(
 const isSystemScheme = computed(() => currentScheme.value?.is_system === 1);
 const isReadonlyScheme = computed(() => isSystemScheme.value);
 
-const schemeSummary = computed(() => ({
-  activeName:
-    schemeList.value.find((item) => item.is_active === 1)?.name || '未设置',
-  count: schemeListTotal.value || schemeList.value.length,
-}));
-
 const overviewActiveSchemes = computed(
   () => overviewSchemes[activeType.value] || [],
 );
@@ -1131,15 +1064,6 @@ const selectedModuleId = computed(() => selectedModule.value?.id || null);
 const createId = (prefix: string) =>
   `${prefix}_${Date.now()}_${Math.random().toString(36).slice(2, 8)}`;
 
-const TABBAR_STATIC_IMAGE_URLS = import.meta.glob(
-  '../../../../../../../uniapp/static/images/tabbar/*.png',
-  {
-    eager: true,
-    import: 'default',
-    query: '?url',
-  },
-) as Record<string, string>;
-
 const TABBAR_DEFAULT_IMAGE_KEYS = [
   'home',
   'category',
@@ -1147,9 +1071,6 @@ const TABBAR_DEFAULT_IMAGE_KEYS = [
   'order',
   'profile',
 ];
-
-const getTabbarStaticImagePath = (key: string, active = false) =>
-  `static/images/tabbar/${key}${active ? '-active' : ''}.png`;
 
 const getFloatingStaticIconPath = (key: string) =>
   `static/decorate/floating/${key}.png`;
@@ -1178,18 +1099,6 @@ const getDefaultTabbarImagePath = (
   index = 0,
   active = false,
 ) => getTabbarStaticImagePath(getDefaultTabbarImageKey(item, index), active);
-
-const resolveTabbarStaticImageFullUrl = (value: any) => {
-  if (!value || typeof value !== 'string') return '';
-  const normalized = value.replace(/^\/+/, '');
-  if (!normalized.startsWith('static/images/tabbar/')) return '';
-  const filename = normalized.split('/').pop();
-  if (!filename) return '';
-  const matched = Object.entries(TABBAR_STATIC_IMAGE_URLS).find(([path]) =>
-    path.endsWith(`/${filename}`),
-  );
-  return matched?.[1] || '';
-};
 
 const resolveTabbarIconValue = (item: ModuleItem, active = false) =>
   active
@@ -1221,46 +1130,22 @@ const isTabbarImageIcon = (value: any) => {
   );
 };
 
+/** 底栏图标回填时保留素材引用，内置图标使用前端打包地址预览。 */
 const normalizeTabbarIconValueForEditor = (
   value: any,
   item: ModuleItem = {},
   index = 0,
   active = false,
 ) => {
-  if (!value || !isTabbarImageIcon(value)) {
+  const mediaValue = toDecorationAssetValue(value);
+  if (typeof mediaValue !== 'number' && !isTabbarImageIcon(value)) {
     value = getDefaultTabbarImagePath(item, index, active);
   }
 
-  if (typeof value === 'object') {
-    const url =
-      value.url ||
-      value.path ||
-      value.src ||
-      value.asset_id ||
-      value.response?.url ||
-      '';
-    if (!url) return '';
-    const fullUrl =
-      value.full_url ||
-      value.fullUrl ||
-      value.response?.full_url ||
-      value.response?.fullUrl ||
-      resolveTabbarStaticImageFullUrl(String(url));
-
-    return {
-      ...value,
-      full_url: fullUrl,
-      name: value.name || value.original_name || extractUploadName(String(url)),
-      url: String(url),
-    };
-  }
-
-  const url = String(value);
-  return {
-    full_url: resolveTabbarStaticImageFullUrl(url),
-    name: extractUploadName(url),
-    url,
-  };
+  return normalizeEditorUploadImage(
+    value,
+    resolveTabbarStaticImageUrl(toDecorationAssetValue(value)),
+  );
 };
 
 const normalizeTabbarEditorItem = (
@@ -1298,12 +1183,10 @@ const normalizeTabbarEditorItems = (items: ModuleItem[]) =>
     .slice(0, 5)
     .map((item, index) => normalizeTabbarEditorItem(item, index));
 
-const normalizeTabbarSaveItem = (item: ModuleItem, index: number) => {
-  const normalized = normalizeTabbarEditorItem(item, index);
-  const icon = normalizeUploadValue(normalized.icon);
-  const selectedIcon =
-    normalizeUploadValue(normalized.selected_icon) ||
-    normalizeUploadValue(icon);
+/** 生成底栏保存字段，并为旧版客户端保留现有图标字段别名。 */
+const normalizeTabbarSaveItem = (normalized: ModuleItem) => {
+  const icon = toDecorationAssetValue(normalized.icon);
+  const selectedIcon = toDecorationAssetValue(normalized.selected_icon) || icon;
 
   return {
     activeIcon: selectedIcon,
@@ -1770,6 +1653,7 @@ const syncProfileMarginCompat = (config: Record<string, any>) => {
   config.margin_left = left;
 };
 
+/** 回填个人中心入口的图片并保留显式清除标记。 */
 const normalizeProfileItems = (
   items: unknown,
   type: string,
@@ -1789,12 +1673,15 @@ const normalizeProfileItems = (
         item.imageRemoved === true || item.image_removed === true;
       const image = imageRemoved
         ? ''
-        : (item.image ??
-          item.image_url ??
-          item.imageUrl ??
-          item.icon_image ??
-          item.iconImage ??
-          getDefaultProfileEntryImage(type, index));
+        : normalizeEditorUploadImage(
+            item.image ??
+              item.image_url ??
+              item.imageUrl ??
+              item.icon_image ??
+              item.iconImage ??
+              getDefaultProfileEntryImage(type, index),
+            item.image_full_url ?? item.imageFullUrl ?? item.full_url,
+          );
       const rest = { ...item };
       if (rest.action === 'theme' && !rest.key) {
         rest.key = 'theme';
@@ -1902,24 +1789,6 @@ const getHomeStyleDefaults = (): Record<string, any> =>
     widthPercent: 100,
   });
 
-const normalizeUploadValue = (value: any): any => {
-  if (Array.isArray(value)) {
-    return value.map((item) => normalizeUploadValue(item));
-  }
-  if (value && typeof value === 'object') {
-    if ('url' in value && 'name' in value) {
-      return (value as UploadFileInfo).url || '';
-    }
-    return Object.fromEntries(
-      Object.entries(value).map(([key, item]) => [
-        key,
-        normalizeUploadValue(item),
-      ]),
-    );
-  }
-  return value;
-};
-
 const getSchemeStatusLabel = (scheme: ClientDecorateApi.SchemeItem) => {
   if (scheme.is_active === 1) return '当前使用';
   return scheme.status === 1 ? '启用' : '禁用';
@@ -1940,17 +1809,9 @@ const getTabbarPreviewItems = () =>
     ? normalizeTabbarEditorItems(schemeForm.schema)
     : DEFAULT_TABBAR_PREVIEW_ITEMS;
 
+/** 回填轮播图片并沿用对旧 SVG 占位图的兼容。 */
 const normalizeBannerImageValue = (value: any, index: number) => {
-  const url =
-    value && typeof value === 'object'
-      ? String(value.url || value.asset_id || '')
-      : String(value || '');
   if (typeof value === 'string' && value.startsWith('data:image/svg')) {
-    return DEFAULT_BANNER_IMAGE_BY_INDEX[
-      index % DEFAULT_BANNER_IMAGE_BY_INDEX.length
-    ];
-  }
-  if (LEGACY_DEFAULT_BANNER_IDS.has(url)) {
     return DEFAULT_BANNER_IMAGE_BY_INDEX[
       index % DEFAULT_BANNER_IMAGE_BY_INDEX.length
     ];
@@ -1967,6 +1828,7 @@ const normalizeBannerImageValue = (value: any, index: number) => {
   return value;
 };
 
+/** 回填装修组件配置，包括可上传图片和历史字段。 */
 const normalizeEditorConfig = (
   type: string,
   rawConfig: Record<string, any>,
@@ -2101,19 +1963,12 @@ const normalizeEditorConfig = (
       config.backgroundGradientDirection ??
       styleDefaults.backgroundGradientDirection;
     config.background_image = normalizeEditorUploadImage(
-      rawConfig?.background_image &&
-        typeof rawConfig.background_image !== 'object'
-        ? {
-            full_url:
-              rawConfig?.background_image_full_url ||
-              rawConfig?.backgroundImageFullUrl ||
-              '',
-            url: rawConfig.background_image,
-          }
-        : (rawConfig?.background_image ??
-            rawConfig?.backgroundImage ??
-            config.background_image),
+      rawConfig?.background_image ??
+        rawConfig?.backgroundImage ??
+        config.background_image,
+      rawConfig?.background_image_full_url ?? rawConfig?.backgroundImageFullUrl,
     );
+    delete config.backgroundImage;
     delete config.bottomBackground;
     delete config.bottom_background;
     delete config.componentBackgroundEnd;
@@ -2199,25 +2054,32 @@ const normalizeEditorConfig = (
         ? sourceItems
         : clone(DEFAULT_BANNER_ITEMS);
     const bannerItems = bannerSourceItems.map((item: any, index: number) => {
-      if (typeof item === 'string') {
+      if (typeof item === 'string' || typeof item === 'number') {
         return {
           id: createId('banner_item'),
-          image: normalizeBannerImageValue(item, index),
+          image: normalizeEditorUploadImage(
+            normalizeBannerImageValue(item, index),
+          ),
           path: '',
           title: `轮播图${index + 1}`,
         };
       }
-      const image = normalizeBannerImageValue(
-        item.image ||
-          item.full_url ||
-          item.fullUrl ||
-          item.image_url ||
-          item.imageUrl ||
-          item.src ||
-          item.cover ||
-          item.url ||
-          '',
-        index,
+      const image = normalizeEditorUploadImage(
+        normalizeBannerImageValue(
+          item.image ??
+            item.image_id ??
+            item.imageId ??
+            item.image_url ??
+            item.imageUrl ??
+            item.src ??
+            item.cover ??
+            item.url,
+          index,
+        ),
+        item.image_full_url ??
+          item.imageFullUrl ??
+          item.full_url ??
+          item.fullUrl,
       );
       return {
         ...item,
@@ -2317,8 +2179,10 @@ const normalizeEditorConfig = (
       config.url ||
       '';
     config.icon_image = normalizeEditorUploadImage(
-      config.icon_image || config.iconImage || '',
+      config.icon_image ?? config.iconImage,
+      config.icon_image_full_url ?? config.iconImageFullUrl,
     );
+    delete config.iconImage;
     delete config.icon;
     delete config.iconMode;
     delete config.icon_mode;
@@ -2780,8 +2644,9 @@ const getSystemFloatingItemType = (item: ModuleItem) => {
 const isSystemFloatingItem = (item: ModuleItem) =>
   Boolean(getSystemFloatingItemType(item));
 
+/** 判断悬浮入口是否具备可保存的素材引用。 */
 const hasFloatingIcon = (item: ModuleItem) =>
-  Boolean(normalizeUploadValue(item.icon || ''));
+  Boolean(toDecorationAssetValue(item.icon));
 
 const normalizeFloatingConfig = (schema: any): FloatingConfig => {
   const source = schema && typeof schema === 'object' ? schema : {};
@@ -2899,7 +2764,7 @@ const normalizeFloatingSaveItem = (item: ModuleItem, index: number) => {
   const type = item.type === 'customerService' ? 'customerService' : 'page';
   return {
     enabled: item.enabled !== false,
-    icon: normalizeUploadValue(item.icon || ''),
+    icon: toDecorationAssetValue(item.icon),
     id: item.id || createId('floating'),
     path: type === 'page' ? item.path || '/pages/index/index' : '',
     sort: item.sort ?? index,
@@ -3109,7 +2974,6 @@ const loadSchemes = async () => {
       page: 1,
       type: activeType.value,
     });
-    schemeListTotal.value = Number(result.total || 0);
     schemeList.value = result.list || [];
     if (selectedSchemeId.value) {
       const selectedInList = schemeList.value.find(
@@ -3222,223 +3086,191 @@ const openSchemeSettings = () => {
   schemeSettingsOpen.value = true;
 };
 
-const normalizeSchemaForClient = (
-  schema: ModuleItem[],
-): ClientDecorateApi.SchemeSchema => {
+/** 按方案类型组装字段，媒体引用在生成请求数据时统一转换。 */
+const normalizeSchemaForClient = (schema: ModuleItem[]) => {
   if (activeType.value === 'floating') {
-    return stripRuntimePreviewFields(
-      normalizeUploadValue({
-        ...schemeForm.floatingConfig,
-        hiddenPages: schemeForm.floatingConfig.hiddenPages
-          .map((item) => String(item || '').trim())
-          .filter(Boolean),
-        singleItemId: normalizeFloatingSingleItemId(
-          schemeForm.floatingConfig.singleItemId,
-        ),
-        items: clone(schema).map((item, index) =>
-          normalizeFloatingSaveItem(item, index),
-        ),
-        style: {
-          ...schemeForm.floatingConfig.style,
-        },
-      }),
-    ) as ClientDecorateApi.FloatingSchemeSchema;
-  }
-
-  if (activeType.value === 'tabbar') {
-    const items = normalizeTabbarEditorItems(clone(schema)).map((item, index) =>
-      normalizeTabbarSaveItem(item, index),
-    );
     return {
-      items: stripRuntimePreviewFields(normalizeUploadValue(items)),
+      ...schemeForm.floatingConfig,
+      hiddenPages: schemeForm.floatingConfig.hiddenPages
+        .map((item) => String(item || '').trim())
+        .filter(Boolean),
+      singleItemId: normalizeFloatingSingleItemId(
+        schemeForm.floatingConfig.singleItemId,
+      ),
+      items: clone(schema).map((item, index) =>
+        normalizeFloatingSaveItem(item, index),
+      ),
+      style: {
+        ...schemeForm.floatingConfig.style,
+      },
     };
   }
 
-  const modules = stripRuntimePreviewFields(
-    normalizeUploadValue(
-      clone(schema).map((item: ModuleItem, index: number) => {
-        const props = {
-          ...(item.data && typeof item.data === 'object' ? item.data : {}),
-          ...(item.props && typeof item.props === 'object' ? item.props : {}),
-          ...(item.config && typeof item.config === 'object'
-            ? item.config
-            : {}),
-        };
-        const moduleType = normalizeModuleTypeByScheme(
-          String(item.type || ''),
-          activeType.value,
-        );
-        if (
-          activeType.value === 'profile' &&
-          ['orderEntry', 'serviceMenu'].includes(moduleType)
-        ) {
-          let sourceItems: any[] = [];
-          if (Array.isArray(props.items) && props.items.length > 0) {
-            sourceItems = props.items;
-          } else if (Array.isArray(props.list) && props.list.length > 0) {
-            sourceItems = props.list;
-          } else {
-            sourceItems =
-              moduleType === 'orderEntry'
-                ? defaultProfileOrderItems()
-                : defaultProfileServiceItems();
-          }
-          props.items = normalizeProfileItems(sourceItems, moduleType);
-          props.list = props.items;
-          props.columns = clampNumber(props.columns, 4, 3, 5);
-          props.display =
-            moduleType === 'orderEntry'
-              ? 'grid'
-              : normalizeProfileDisplay(props.display);
-          props.title = props.title || getProfileDefaultTitle(moduleType);
-        }
-        if (activeType.value === 'profile' && moduleType === 'userInfo') {
-          delete props.show_level;
-          props.show_mobile = normalizeBooleanValue(props.show_mobile, true);
-        }
-        if (activeType.value === 'profile' && moduleType === 'memberEntry') {
-          props.title = props.title || '会员等级';
-          props.show_discount = normalizeBooleanValue(props.show_discount, true);
-          props.show_growth = normalizeBooleanValue(props.show_growth, true);
-          props.show_progress = normalizeBooleanValue(props.show_progress, true);
-        }
-        if (activeType.value === 'profile' && moduleType === 'walletEntry') {
-          props.title = props.title || '我的余额';
-          props.show_balance = normalizeBooleanValue(props.show_balance, true);
-          delete props.show_points;
-          props.show_records = normalizeBooleanValue(props.show_records, true);
-          props.show_view_button = normalizeBooleanValue(
-            props.show_view_button,
-            true,
-          );
-        }
-        if (activeType.value === 'profile' && moduleType === 'pointsEntry') {
-          props.title = props.title || '我的积分';
-          props.show_records = normalizeBooleanValue(props.show_records, true);
-          props.show_view_button = normalizeBooleanValue(
-            props.show_view_button,
-            true,
-          );
-        }
-        if (
-          activeType.value === 'profile' &&
-          moduleType === 'distributionEntry'
-        ) {
-          props.title = props.title || '分销中心';
-          props.show_commission = normalizeBooleanValue(
-            props.show_commission,
-            true,
-          );
-          props.show_team = normalizeBooleanValue(props.show_team, true);
-          props.show_invite = normalizeBooleanValue(props.show_invite, true);
-          props.show_withdraw_button = normalizeBooleanValue(
-            props.show_withdraw_button,
-            true,
-          );
-          props.show_records = normalizeBooleanValue(props.show_records, true);
-        }
-        if (activeType.value === 'home' && moduleType === 'entryCard') {
-          props.icon_image = normalizeEditorUploadImage(
-            props.icon_image || props.iconImage || '',
-          );
-          delete props.icon;
-          delete props.iconMode;
-          delete props.icon_mode;
-          delete props.iconColor;
-          delete props.icon_color;
-          delete props.iconBackground;
-          delete props.icon_background;
-        }
-        if (activeType.value === 'home' && moduleType === 'imageCube') {
-          props.layout = normalizeCubeLayout(props.layout);
-        }
-        if (activeType.value === 'home' || activeType.value === 'profile') {
-          syncProfilePaddingCompat(props);
-          syncProfileMarginCompat(props);
-          normalizeShadowStyle(props);
-        }
-        if (activeType.value === 'home' || activeType.value === 'profile') {
-          const profileTextStyleRoles = getProfileTextStyleRoles(moduleType);
-          const legacyTextStyles =
-            activeType.value === 'home' && moduleType === 'title'
-              ? buildTitleLegacyTextStyles(props)
-              : {};
-          const textStyles = normalizeProfileTextStyles(
-            mergeMissingTextStyles(
-              normalizeProfileTextStyles(
-                props.textStyles ?? props.text_styles,
-                profileTextStyleRoles,
-              ),
-              legacyTextStyles,
-            ),
-            profileTextStyleRoles,
-          );
-          if (Object.keys(textStyles).length > 0) {
-            props.textStyles = textStyles;
-          } else {
-            delete props.textStyles;
-          }
-          delete props.text_styles;
-        }
-        delete props.textVisibility;
-        delete props.text_visibility;
+  if (activeType.value === 'tabbar') {
+    const items = normalizeTabbarEditorItems(clone(schema)).map(
+      (item) => normalizeTabbarSaveItem(item),
+    );
+    return {
+      items,
+    };
+  }
 
-        return {
-          enabled: item.enabled !== false,
-          id: item.id || item.key || createId(item.type || 'module'),
-          props,
-          sort: item.sort ?? index,
-          title: item.title || getModuleLabel(item.type, activeType.value),
-          type: item.type,
-        };
-      }),
-    ),
-  ) as ClientDecorateApi.DecorationModule[] | ClientDecorateApi.ProfileModule[];
+  const modules = clone(schema).map((item: ModuleItem, index: number) => {
+    const props = { ...item.config };
+    const moduleType = normalizeModuleTypeByScheme(
+      String(item.type || ''),
+      activeType.value,
+    );
+    if (
+      activeType.value === 'profile' &&
+      ['orderEntry', 'serviceMenu'].includes(moduleType)
+    ) {
+      let sourceItems: any[] = [];
+      if (Array.isArray(props.items) && props.items.length > 0) {
+        sourceItems = props.items;
+      } else if (Array.isArray(props.list) && props.list.length > 0) {
+        sourceItems = props.list;
+      } else {
+        sourceItems =
+          moduleType === 'orderEntry'
+            ? defaultProfileOrderItems()
+            : defaultProfileServiceItems();
+      }
+      props.items = normalizeProfileItems(sourceItems, moduleType);
+      props.list = props.items;
+      props.columns = clampNumber(props.columns, 4, 3, 5);
+      props.display =
+        moduleType === 'orderEntry'
+          ? 'grid'
+          : normalizeProfileDisplay(props.display);
+      props.title = props.title || getProfileDefaultTitle(moduleType);
+    }
+    if (activeType.value === 'profile' && moduleType === 'userInfo') {
+      delete props.show_level;
+      props.show_mobile = normalizeBooleanValue(props.show_mobile, true);
+    }
+    if (activeType.value === 'profile' && moduleType === 'memberEntry') {
+      props.title = props.title || '会员等级';
+      props.show_discount = normalizeBooleanValue(props.show_discount, true);
+      props.show_growth = normalizeBooleanValue(props.show_growth, true);
+      props.show_progress = normalizeBooleanValue(props.show_progress, true);
+    }
+    if (activeType.value === 'profile' && moduleType === 'walletEntry') {
+      props.title = props.title || '我的余额';
+      props.show_balance = normalizeBooleanValue(props.show_balance, true);
+      delete props.show_points;
+      props.show_records = normalizeBooleanValue(props.show_records, true);
+      props.show_view_button = normalizeBooleanValue(
+        props.show_view_button,
+        true,
+      );
+    }
+    if (activeType.value === 'profile' && moduleType === 'pointsEntry') {
+      props.title = props.title || '我的积分';
+      props.show_records = normalizeBooleanValue(props.show_records, true);
+      props.show_view_button = normalizeBooleanValue(
+        props.show_view_button,
+        true,
+      );
+    }
+    if (activeType.value === 'profile' && moduleType === 'distributionEntry') {
+      props.title = props.title || '分销中心';
+      props.show_commission = normalizeBooleanValue(
+        props.show_commission,
+        true,
+      );
+      props.show_team = normalizeBooleanValue(props.show_team, true);
+      props.show_invite = normalizeBooleanValue(props.show_invite, true);
+      props.show_withdraw_button = normalizeBooleanValue(
+        props.show_withdraw_button,
+        true,
+      );
+      props.show_records = normalizeBooleanValue(props.show_records, true);
+    }
+    if (activeType.value === 'home' && moduleType === 'entryCard') {
+      props.icon_image = toDecorationAssetValue(props.icon_image);
+      delete props.icon;
+      delete props.iconMode;
+      delete props.icon_mode;
+      delete props.iconColor;
+      delete props.icon_color;
+      delete props.iconBackground;
+      delete props.icon_background;
+    }
+    if (activeType.value === 'home' && moduleType === 'imageCube') {
+      props.layout = normalizeCubeLayout(props.layout);
+    }
+    if (activeType.value === 'home' || activeType.value === 'profile') {
+      syncProfilePaddingCompat(props);
+      syncProfileMarginCompat(props);
+      normalizeShadowStyle(props);
+    }
+    if (activeType.value === 'home' || activeType.value === 'profile') {
+      const profileTextStyleRoles = getProfileTextStyleRoles(moduleType);
+      const legacyTextStyles =
+        activeType.value === 'home' && moduleType === 'title'
+          ? buildTitleLegacyTextStyles(props)
+          : {};
+      const textStyles = normalizeProfileTextStyles(
+        mergeMissingTextStyles(
+          normalizeProfileTextStyles(
+            props.textStyles ?? props.text_styles,
+            profileTextStyleRoles,
+          ),
+          legacyTextStyles,
+        ),
+        profileTextStyleRoles,
+      );
+      if (Object.keys(textStyles).length > 0) {
+        props.textStyles = textStyles;
+      } else {
+        delete props.textStyles;
+      }
+      delete props.text_styles;
+    }
+    delete props.textVisibility;
+    delete props.text_visibility;
+
+    return {
+      enabled: item.enabled !== false,
+      id: item.id || item.key || createId(item.type || 'module'),
+      props,
+      sort: item.sort ?? index,
+      title: item.title || getModuleLabel(item.type, activeType.value),
+      type: item.type,
+    };
+  });
 
   if (activeType.value === 'home') {
     return {
-      components: modules as ClientDecorateApi.DecorationModule[],
-      modules: modules as ClientDecorateApi.DecorationModule[],
+      components: modules,
+      modules,
       pageStyle: normalizePageStyle(schemeForm.pageStyle, activeType.value),
     };
   }
 
   if (activeType.value === 'profile') {
     return {
-      modules: modules as ClientDecorateApi.ProfileModule[],
+      modules,
       pageStyle: normalizePageStyle(schemeForm.pageStyle, activeType.value),
     };
   }
 
-  return modules as ClientDecorateApi.SchemeSchema;
+  return modules;
 };
 
+/** 生成装修保存请求，并剔除预览 URL 和商品预览数据。 */
 const buildSaveData = (): ClientDecorateApi.SaveParams => ({
   description: schemeForm.description || null,
   name: schemeForm.name,
-  schema: normalizeSchemaForClient(schemeForm.schema),
+  schema: serializeDecorationMedia(
+    normalizeSchemaForClient(schemeForm.schema),
+  ) as ClientDecorateApi.SchemeSchema,
   sort: schemeForm.sort,
   status: schemeForm.status,
   tabbar_mode: schemeForm.tabbar_mode,
   type: activeType.value,
 });
-
-const stripRuntimePreviewFields = (value: any): any => {
-  if (Array.isArray(value)) {
-    value.forEach((item) => stripRuntimePreviewFields(item));
-    return value;
-  }
-
-  if (value && typeof value === 'object') {
-    delete value.preview_goods;
-    delete value.previewGoods;
-    for (const item of Object.values(value)) {
-      stripRuntimePreviewFields(item);
-    }
-  }
-
-  return value;
-};
 
 const validateBeforeSave = () => {
   if (!schemeForm.name.trim()) {
@@ -4010,6 +3842,13 @@ onBeforeUnmount(resetMouseDrag);
       'decorate-page--editor': viewMode !== 'overview',
       'decorate-page--profile': activeType === 'profile',
     }"
+    :style="{
+      '--decorate-content-padding-top': `${preferences.app.contentPaddingTop}px`,
+      '--decorate-fixed-footer-height':
+        preferences.footer.enable && preferences.footer.fixed
+          ? 'var(--vben-footer-height)'
+          : '0px',
+    }"
   >
     <div
       v-if="dragPreview.visible"
@@ -4021,8 +3860,8 @@ onBeforeUnmount(resetMouseDrag);
       {{ dragPreview.label }}
     </div>
 
-    <div class="decorate-top">
-      <div v-if="viewMode === 'overview'" class="decorate-theme-summary">
+    <div v-if="viewMode === 'overview'" class="decorate-top">
+      <div class="decorate-theme-summary">
         <div class="decorate-theme-title">
           <a-tag color="blue">{{ activeTypeLabel }}</a-tag>
           <strong>当前主题：</strong>
@@ -4043,69 +3882,8 @@ onBeforeUnmount(resetMouseDrag);
         </div>
       </div>
 
-      <div v-else class="decorate-editor-summary">
-        <div class="decorate-theme-title">
-          <a-tag color="blue">{{ activeTypeLabel }}</a-tag>
-          <strong>{{ schemeForm.name || `${activeTypeLabel}方案` }}</strong>
-          <span>当前主题：{{ currentThemeName }}</span>
-          <span
-            v-for="item in currentThemeSwatches"
-            :key="item.key"
-            class="decorate-theme-swatch"
-            :title="`${item.label}：${item.value}`"
-          >
-            <i :style="{ backgroundColor: item.value }"></i>
-            <span>{{ item.label }}</span>
-            <code>{{ item.value }}</code>
-          </span>
-        </div>
-        <div class="decorate-help">
-          {{ activeTabMeta.help }}，当前使用：{{ schemeSummary.activeName }}
-        </div>
-      </div>
-
-      <a-space v-if="viewMode === 'overview'" wrap>
+      <a-space wrap>
         <a-button @click="router.push('/client/theme')">主题设置</a-button>
-      </a-space>
-
-      <a-space v-else wrap>
-        <a-button @click="handleBackOverview">返回卡片列表</a-button>
-        <a-select
-          :value="selectedSchemeId"
-          :options="schemeSelectOptions"
-          :loading="loading"
-          placeholder="选择方案"
-          show-search
-          style="width: 240px"
-          @change="handleSelectScheme"
-        />
-        <a-tag color="blue">{{ schemeSummary.count }} 个方案</a-tag>
-        <a-button @click="openSchemeSettings">方案设置</a-button>
-        <a-button @click="handleNewScheme">新建方案</a-button>
-        <a-button :disabled="!selectedSchemeId" @click="handleCopy">
-          复制
-        </a-button>
-        <a-button
-          :disabled="!selectedSchemeId || currentScheme?.is_active === 1"
-          @click="handleActivate"
-        >
-          设为当前
-        </a-button>
-        <a-button
-          danger
-          :disabled="!selectedSchemeId || isReadonlyScheme"
-          @click="handleDelete"
-        >
-          删除
-        </a-button>
-        <a-button
-          type="primary"
-          :disabled="isReadonlyScheme"
-          :loading="saving"
-          @click="handleSave"
-        >
-          保存
-        </a-button>
       </a-space>
     </div>
 
@@ -4182,7 +3960,76 @@ onBeforeUnmount(resetMouseDrag);
       @reset-page-style="resetHomePageStyle"
       @select-module="selectModuleFromPreview"
       @update-page-style="updateHomePageStyle"
-    />
+    >
+      <template #canvas-header>
+        <div
+          :aria-label="`${activeTypeLabel}方案操作`"
+          class="decorate-scheme-actions"
+          role="group"
+        >
+          <a-button @click="handleBackOverview">返回列表</a-button>
+          <label :for="`decorate-scheme-${activeType}`" class="sr-only">
+            切换方案
+          </label>
+          <a-select
+            :id="`decorate-scheme-${activeType}`"
+            :value="selectedSchemeId"
+            :options="schemeSelectOptions"
+            :loading="loading"
+            :placeholder="schemeForm.name || '选择方案'"
+            class="decorate-scheme-actions__select"
+            option-filter-prop="label"
+            show-search
+            @change="handleSelectScheme"
+          />
+          <a-dropdown :trigger="['click']">
+            <a-button aria-haspopup="menu" aria-label="更多">更多</a-button>
+            <template #overlay>
+              <a-menu>
+                <a-menu-item key="settings" @click="openSchemeSettings">
+                  方案设置
+                </a-menu-item>
+                <a-menu-item key="new" @click="handleNewScheme">
+                  新建方案
+                </a-menu-item>
+                <a-menu-item
+                  key="copy"
+                  :disabled="!selectedSchemeId"
+                  @click="handleCopy"
+                >
+                  复制
+                </a-menu-item>
+                <a-menu-item
+                  key="activate"
+                  :disabled="
+                    !selectedSchemeId || currentScheme?.is_active === 1
+                  "
+                  @click="handleActivate"
+                >
+                  设为当前
+                </a-menu-item>
+                <a-menu-item
+                  key="delete"
+                  :disabled="!selectedSchemeId || isReadonlyScheme"
+                  danger
+                  @click="handleDelete"
+                >
+                  删除
+                </a-menu-item>
+              </a-menu>
+            </template>
+          </a-dropdown>
+          <a-button
+            type="primary"
+            :disabled="isReadonlyScheme"
+            :loading="saving"
+            @click="handleSave"
+          >
+            保存
+          </a-button>
+        </div>
+      </template>
+    </DecorateEditor>
 
     <a-modal
       v-model:open="schemeSettingsOpen"

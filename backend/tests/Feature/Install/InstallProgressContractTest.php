@@ -8,19 +8,19 @@ use PHPUnit\Framework\TestCase;
 
 final class InstallProgressContractTest extends TestCase
 {
-    public function testRegionImportReportsStreamingProgressDuringInstall(): void
+    /** Web 和 CLI 均应展示共用安装服务的所有步骤，地区数据由安装后的管理入口处理。 */
+    public function testCliAndWebListTheSameInstallationSteps(): void
     {
         $root = dirname(__DIR__, 3);
-        $installService = (string) file_get_contents($root . '/app/service/install/InstallService.php');
-        $regionService = (string) file_get_contents($root . '/app/service/RegionImportService.php');
-
-        $this->assertStringContainsString('?callable $progress = null', $regionService);
-        $this->assertStringContainsString('private function countNodes(array $nodes): int', $regionService);
-        $this->assertStringContainsString("'processed' => \$processed", $regionService);
-        $this->assertStringContainsString("'percent'   => \$total > 0 ? (int) floor(\$processed * 100 / \$total) : 100", $regionService);
-        $this->assertStringContainsString("function (array \$progress) use (&\$regionProgress, \$emit): void", $installService);
-        $this->assertStringContainsString("'progress' => \$progress", $installService);
-        $this->assertStringContainsString('正在导入地区数据：%d/%d（%d%%），新增 %d，更新 %d', $installService);
+        $page = (string) file_get_contents($root . '/public/install/index.html');
+        $command = (string) file_get_contents($root . '/app/command/InstallAuto.php');
+        preg_match_all("/step: '([a-z_]+)'/", $this->sectionBetween($page, 'const installStepOrder = [', 'const validationState'), $webSteps);
+        preg_match_all("/'([a-z_]+)'/", $this->sectionBetween($command, 'private const PROGRESS_STEPS = [', '];'), $cliSteps);
+        self::assertSame($webSteps[1], $cliSteps[1]);
+        self::assertContains('seed_role_permissions', $cliSteps[1]);
+        self::assertNotContains('import_regions', $cliSteps[1]);
+        self::assertStringContainsString('地区管理', $page);
+        self::assertStringContainsString('地区管理', $command);
     }
 
     public function testInstallPageShowsProgressMeterAndProtectsRunningInstallFromRefresh(): void

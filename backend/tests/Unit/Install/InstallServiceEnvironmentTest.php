@@ -74,6 +74,41 @@ final class InstallServiceEnvironmentTest extends TestCase
         self::assertTrue($items['public/static/demo 目录可写']['pass']);
     }
 
+    /** 缺失上传目录应显示可操作的补建路径。 */
+    public function testMissingUploadsReportsTheDirectoryToCreate(): void
+    {
+        $this->paths['uploads'] = $this->root . '/missing-public/uploads';
+        $items = $this->itemsByName((new InstallServiceEnvironmentProbe($this->paths))->checkEnvironment()['items']);
+        self::assertFalse($items['public/uploads 目录可写']['pass']);
+        self::assertStringContainsString('缺少目录', $items['public/uploads 目录可写']['current']);
+        self::assertStringContainsString('backend/public/uploads', $items['public/uploads 目录可写']['current']);
+    }
+
+    /** 以普通 PHP 用户运行时，真实存在但无写权限应给出权限修复提示。 */
+    public function testReadOnlyUploadsReportsPermissionInsteadOfMissingPath(): void
+    {
+        chmod($this->paths['uploads'], 0555);
+        clearstatcache(true, $this->paths['uploads']);
+        if (is_writable($this->paths['uploads'])) {
+            self::markTestSkipped('当前进程可绕过文件权限，无法模拟只读目录。');
+        }
+        $items = $this->itemsByName((new InstallServiceEnvironmentProbe($this->paths))->checkEnvironment()['items']);
+        self::assertFalse($items['public/uploads 目录可写']['pass']);
+        self::assertStringContainsString('授予写权限', $items['public/uploads 目录可写']['current']);
+    }
+
+    /** 校验缺失、宝塔旧版本、最低版本和更高版本。 */
+    public function testRedisExtensionUsesTheLockedDependencyMinimum(): void
+    {
+        foreach ([[false, false], ['5.3.7', false], ['6.1.0', true], ['6.3.0', true]] as [$version, $pass]) {
+            $probe = new InstallServiceEnvironmentProbe($this->paths, redisVersion: $version);
+            $items = $this->itemsByName($probe->checkEnvironment()['items']);
+            self::assertSame($pass, $items['Redis 扩展']['pass']);
+            self::assertSame($version ?: '未安装', $items['Redis 扩展']['current']);
+            self::assertSame('phpredis >= 6.1.0', $items['Redis 扩展']['required']);
+        }
+    }
+
     public function testMissingDemoDirectoryFailsTheExactEnvironmentItem(): void
     {
         rmdir($this->paths['demo']);
@@ -355,6 +390,7 @@ final class InstallServiceEnvironmentTest extends TestCase
 
             self::assertFalse($result['success']);
             self::assertSame('environment', $result['step']);
+            self::assertStringContainsString('无法收紧权限', $result['message']);
             self::assertSame(1, $service->environmentChecks);
             self::assertSame(0, $service->databaseTests);
             self::assertFileDoesNotExist($envPath);
@@ -363,6 +399,83 @@ final class InstallServiceEnvironmentTest extends TestCase
                 ? putenv('MALLBASE_BACKEND_ENV_PATH')
                 : putenv('MALLBASE_BACKEND_ENV_PATH=' . $previous);
         }
+    }
+
+    /** 旧后端环境文件缺少前缀时，同步权限的独立 PHP 进程也应解析到 mb_permission。 */
+    #[\PHPUnit\Framework\Attributes\RunInSeparateProcess]
+    #[\PHPUnit\Framework\Attributes\PreserveGlobalState(false)]
+    public function testInstallPublishesThePrefixToPartialEnvFilesAndAFreshProcess(): void
+    {
+        $backend = $this->root . '/backend';
+        require_once dirname(__DIR__, 3) . '/vendor/topthink/framework/src/helper.php';
+        new \think\App($backend);
+        putenv('MALLBASE_BACKEND_ENV_PATH=' . $backend . '/.env');
+        putenv('DB_PREFIX');
+        unset($_ENV['DB_PREFIX'], $_SERVER['DB_PREFIX']);
+        mkdir($this->root . '/deploy/docker', 0770, true);
+        file_put_contents($backend . '/.example.env', "DB_PREFIX=mb_\n");
+        file_put_contents($backend . '/.env', "APP_DEBUG=false\n");
+        file_put_contents($this->root . '/deploy/docker/.example.env', "DB_HOST=localhost\n");
+        file_put_contents($this->root . '/.env', "DB_PREFIX=\n");
+
+        $service = $this->createPartialMock(InstallService::class, ['checkEnvironment', 'testDatabase', 'testRedis']);
+        $service->method('checkEnvironment')->willReturn(['pass' => true]);
+        $service->method('testDatabase')->willReturn(['success' => true, 'message' => 'test']);
+        $service->method('testRedis')->willReturn(['success' => true, 'message' => 'test']);
+
+        // 完成两份文件与父进程配置写入后停止，避免执行任何建库操作。
+        $stop = new \RuntimeException('prefix fixture complete');
+        try {
+            $result = $service->execute(['db_name' => 'fixture', 'site_url' => 'http://localhost'], static function (array $event) use ($stop): void {
+                if (($event['step'] ?? '') === 'create_db') {
+                    throw $stop;
+                }
+            });
+            self::fail('未完成环境文件写入：' . $result['message']);
+        } catch (\RuntimeException $e) {
+            self::assertSame($stop, $e);
+        }
+
+        self::assertSame('mb_', getenv('DB_PREFIX'));
+        foreach ([$backend . '/.env', $this->root . '/.env'] as $envPath) {
+            self::assertSame('mb_', parse_ini_file($envPath, false, INI_SCANNER_RAW)['DB_PREFIX']);
+        }
+        $child = <<<'PHP'
+require $argv[1] . '/vendor/autoload.php';
+require_once $argv[1] . '/vendor/topthink/framework/src/helper.php';
+$app = new \think\App($argv[2]);
+$app->env->load($argv[2] . '/.env');
+$app->config->set(require $argv[1] . '/config/database.php', 'database');
+$app->config->set(['default' => 'file', 'stores' => ['file' => ['type' => 'File']]], 'cache');
+echo \think\facade\Db::name('permission')->getTable();
+PHP;
+        $process = proc_open(
+            [PHP_BINARY, '-r', $child, dirname(__DIR__, 3), $backend],
+            [1 => ['pipe', 'w'], 2 => ['pipe', 'w']],
+            $pipes
+        );
+        self::assertIsResource($process);
+        $table = stream_get_contents($pipes[1]);
+        $stderr = stream_get_contents($pipes[2]);
+        fclose($pipes[1]);
+        fclose($pipes[2]);
+        self::assertSame(0, proc_close($process), $stderr);
+        self::assertSame('mb_permission', $table);
+    }
+
+    /** 显式不兼容的表前缀应在发起数据库连接前返回指向 DB_PREFIX 的错误。 */
+    #[\PHPUnit\Framework\Attributes\RunInSeparateProcess]
+    #[\PHPUnit\Framework\Attributes\PreserveGlobalState(false)]
+    public function testDatabaseCheckRejectsCustomPrefixBeforeConnecting(): void
+    {
+        require_once dirname(__DIR__, 3) . '/vendor/topthink/framework/src/helper.php';
+        new \think\App($this->root . '/backend');
+        putenv('MALLBASE_BACKEND_ENV_PATH=' . $this->root . '/custom.env');
+        putenv('DB_PREFIX');
+        file_put_contents($this->root . '/custom.env', "DB_PREFIX=shop_\n");
+        $result = (new InstallService())->testDatabase(['name' => 'fixture']);
+        self::assertFalse($result['success']);
+        self::assertStringContainsString('DB_PREFIX', $result['message']);
     }
 
     public function testConfiguredBackendEnvPathIsTheSingleReadWriteTruthSource(): void
@@ -481,7 +594,14 @@ final class InstallServiceEnvironmentProbe extends InstallService
         private readonly ?string $openBasedir = null,
         private readonly array $chmodResults = [],
         private readonly array $phpCliProbeResults = [],
+        private readonly string|false|null $redisVersion = null,
     ) {
+    }
+
+    /** 返回夹具提供的扩展版本，未指定时检查实际运行环境。 */
+    protected function redisExtensionVersion(): string|false
+    {
+        return $this->redisVersion ?? parent::redisExtensionVersion();
     }
 
     protected function installationEnvironmentPaths(): array

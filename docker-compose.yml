@@ -19,7 +19,6 @@ x-mallbase-environment: &mallbase-environment
   TZ: Asia/Shanghai
   MALLBASE_RUNTIME_MODE: production
   MALLBASE_BACKEND_ENV_PATH: /app/.mallbase-env/backend.env
-  MALLBASE_UPGRADE_ROOT: /app/upgrade
 
 x-mallbase-runtime: &mallbase-runtime
   build:
@@ -28,7 +27,7 @@ x-mallbase-runtime: &mallbase-runtime
   image: ${MALLBASE_BACKEND_IMAGE:-mallbase-backend:latest}
   pull_policy: never
   restart: unless-stopped
-  user: "10000:${MALLBASE_UPGRADE_SHARED_GID:-10000}"
+  user: "10000:${MALLBASE_BACKEND_GID:-10000}"
   extra_hosts:
     - "host.docker.internal:host-gateway"
   env_file:
@@ -47,32 +46,6 @@ x-mallbase-runtime: &mallbase-runtime
     - type: volume
       source: backend_uploads
       target: /app/public/uploads
-    - type: bind
-      source: ./upgrade/bin
-      target: /app/upgrade/bin
-      read_only: true
-      bind:
-        create_host_path: false
-    - type: bind
-      source: ./upgrade/config
-      target: /app/upgrade/config
-      bind:
-        create_host_path: false
-    - type: bind
-      source: ./upgrade/run
-      target: /app/upgrade/run
-      bind:
-        create_host_path: false
-    - type: bind
-      source: ./upgrade/jobs
-      target: /app/upgrade/jobs
-      bind:
-        create_host_path: false
-    - type: bind
-      source: ./upgrade/backups
-      target: /app/upgrade/backups
-      bind:
-        create_host_path: false
     # 宿主机持久化的后端业务数据。
     - type: bind
       source: ./data/backend/env

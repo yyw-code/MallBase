@@ -4,280 +4,157 @@ declare(strict_types=1);
 
 namespace Tests\Unit\Install;
 
-use app\service\install\AgentHeartbeatClient;
-use app\service\install\AgentHeartbeatPayloadFactory;
-use app\service\install\AgentHeartbeatResult;
-use app\service\install\AgentInstanceStateStore;
-use app\service\install\AgentPlatformBootstrapService;
 use app\service\install\InstallLockService;
 use app\service\install\PlatformReporter;
+use PHPUnit\Framework\Attributes\PreserveGlobalState;
+use PHPUnit\Framework\Attributes\RunTestsInSeparateProcesses;
 use PHPUnit\Framework\TestCase;
-use RuntimeException;
+use think\App;
 
+#[RunTestsInSeparateProcesses]
+#[PreserveGlobalState(false)]
 final class PlatformReporterTest extends TestCase
 {
+    private const INSTANCE_ID = '11111111-1111-4111-8111-111111111111';
+    private const INITIAL_TIME = 1_800_000_000;
+
     private string $lockPath;
-    private string $versionPath;
+    private InstallLockService $lock;
+    private int $now;
 
     protected function setUp(): void
     {
         parent::setUp();
+        $backend = dirname(__DIR__, 3);
+        require_once $backend . '/vendor/topthink/framework/src/helper.php';
+        $app = new App($backend);
+        $app->config->set(['default' => 'mysql'], 'database');
         $this->lockPath = sys_get_temp_dir() . '/mallbase-platform-report-' . bin2hex(random_bytes(8)) . '.lock';
-        $this->versionPath = sys_get_temp_dir() . '/mallbase-platform-version-' . bin2hex(random_bytes(8)) . '.json';
-        file_put_contents($this->versionPath, '{"version":"1.0.0"}');
+        $this->lock = new InstallLockService($this->lockPath);
+        $this->now = self::INITIAL_TIME;
     }
 
     protected function tearDown(): void
     {
         @unlink($this->lockPath);
-        @unlink($this->versionPath);
+        @unlink(dirname($this->lockPath) . '/.' . basename($this->lockPath) . '.guard');
         parent::tearDown();
     }
 
-    public function testUninstalledAndDisabledInstancesNeverSpawnHeartbeat(): void
+    /** 未安装和主动关闭的实例不联网。 */
+    public function testUninstalledAndDisabledInstancesDoNotReport(): void
     {
-        $client = new ReporterQueueClient([]);
-        $store = new ReporterMemoryStore($this->confirmed());
-        $reporter = $this->reporter(new InstallLockService($this->lockPath), $store, $client);
+        $reporter = $this->reporter(static function (): array {
+            self::fail('Unexpected Platform request');
+        });
         $reporter->tick();
-        self::assertCount(0, $client->payloads);
-
-        $legacy = $this->installedLock();
-        $store->instance['disabled'] = true;
-        $this->reporter($legacy, $store, $client)->tick();
-        self::assertCount(0, $client->payloads);
-        self::assertSame(0, $store->reservationCount);
-    }
-
-    public function testConfirmedInstanceUsesOneSharedReservationAndRecordsSuccess(): void
-    {
-        $legacy = $this->installedLock();
-        $store = new ReporterMemoryStore($this->confirmed());
-        $client = new ReporterQueueClient([
-            new AgentHeartbeatResult(true, ReporterMemoryStore::INSTANCE_ID),
-        ]);
-        $reporter = $this->reporter($legacy, $store, $client);
-
-        $reporter->tick('admin_web');
+        $this->lock->writeInstalledLock();
+        $this->lock->savePlatformState(['disabled' => true]);
         $reporter->tick('admin_web');
 
-        self::assertCount(1, $client->payloads);
-        self::assertSame('mbt_token', $client->payloads[0]['token']);
-        self::assertSame(1, $store->reservationCount);
-        self::assertSame([
-            'success' => true,
-            'next' => 86400,
-            'error' => '',
-        ], $store->lastResult);
+        self::assertSame(['disabled' => true], $this->lock->getPlatformState());
     }
 
-    public function testHeartbeatFailureUsesStableShortRetryWithoutLeakingRunnerText(): void
+    /** 登记失败后重试沿用实例身份，再确认首次心跳。 */
+    public function testActivationRetriesWithTheSameIdentityThenConfirms(): void
     {
-        $legacy = $this->installedLock();
-        $store = new ReporterMemoryStore($this->confirmed());
-        $client = new ReporterQueueClient([
-            AgentHeartbeatResult::failure('secret platform token'),
-        ]);
+        $this->lock->writeInstalledLock();
+        $calls = [];
+        $reporter = $this->reporter(static function (string $path, array $payload, array $headers) use (&$calls): array {
+            $calls[] = [$path, $payload, $headers];
+            if (count($calls) === 1) {
+                return [];
+            }
 
-        $this->reporter($legacy, $store, $client)->tick('backend_php');
+            return str_ends_with($path, '/activate')
+                ? ['instance_id' => $payload['instance_id'], 'token' => 'instance-token']
+                : ['accepted' => true];
+        });
+        $reporter->tick('admin_web');
+        $this->now += 299;
+        $reporter->tick('wechat_miniapp');
+        self::assertCount(1, $calls);
+        $this->now++;
+        $reporter->tick('uniapp');
+        self::assertCount(3, $calls);
+        self::assertSame('/api/v1/telemetry/activate', $calls[0][0]);
+        self::assertSame($calls[0][1], $calls[1][1]);
+        self::assertMatchesRegularExpression('/^[A-Za-z0-9_-]{43}$/', $calls[0][1]['activation_secret']);
+        self::assertSame(['version' => '1.1.0'], $calls[0][1]['app_version']);
+        self::assertSame('/api/v1/telemetry/heartbeat', $calls[2][0]);
+        self::assertSame(['Authorization: Bearer instance-token'], $calls[2][2]);
+        self::assertSame(['admin_web', 'wechat_miniapp', 'uniapp'], array_column($calls[2][1]['components'], 'type'));
+        self::assertSame($calls[0][1]['instance_id'], $this->lock->getPlatformState()['instance_id']);
+        self::assertSame('', $this->lock->getPlatformState()['activation_secret']);
+        self::assertSame($this->now + 86400, $this->lock->getPlatformState()['next_report_after']);
+    }
+
+    /** 已有实例跳过登记，失败重试使用同一心跳 ID，过期和 Agent 端不计入各端活跃。 */
+    public function testImportedInstanceResumesHeartbeatWithoutNewInstallation(): void
+    {
+        $this->lock->writeInstalledLock();
+        $this->lock->importPlatformState([
+            'instance_id' => self::INSTANCE_ID,
+            'token' => 'existing-token',
+            'components' => [
+                'agent' => $this->now,
+                'uniapp' => $this->now - 1296001,
+            ],
+        ]);
+        $calls = [];
+        $reporter = $this->reporter(static function (string $path, array $payload, array $headers) use (&$calls): array {
+            $calls[] = [$path, $payload, $headers];
+
+            return ['accepted' => count($calls) > 1];
+        });
+        $reporter->tick('backend_php');
+        self::assertSame('heartbeat_rejected', $this->lock->getPlatformState()['last_report_error']);
+        $this->now += 300;
+        $reporter->tick('admin_web');
+        $reporter->tick('wechat_miniapp');
+
+        self::assertCount(2, $calls);
+        self::assertSame('/api/v1/telemetry/heartbeat', $calls[0][0]);
+        self::assertSame('/api/v1/telemetry/heartbeat', $calls[1][0]);
+        self::assertSame($calls[0][1]['heartbeat_id'], $calls[1][1]['heartbeat_id']);
+        self::assertSame(['Authorization: Bearer existing-token'], $calls[1][2]);
+        self::assertSame(['backend_php', 'admin_web'], array_column($calls[1][1]['components'], 'type'));
+        self::assertSame(self::INSTANCE_ID, $this->lock->getPlatformState()['instance_id']);
+        self::assertSame($this->now, $this->lock->getPlatformState()['last_report_at']);
+    }
+
+    /** 已取得令牌后，即使确认请求失败，也只重试心跳。 */
+    public function testConfirmationFailureKeepsTokenForRetry(): void
+    {
+        $this->lock->writeInstalledLock();
+        $paths = [];
+        $reporter = $this->reporter(static function (string $path, array $payload) use (&$paths): array {
+            $paths[] = $path;
+
+            return count($paths) === 1
+                ? ['instance_id' => $payload['instance_id'], 'token' => 'instance-token']
+                : ['accepted' => count($paths) === 3];
+        });
+        $reporter->tick();
+        self::assertSame('instance-token', $this->lock->getPlatformState()['token']);
+        $this->now += 300;
+        $reporter->tick();
 
         self::assertSame([
-            'success' => false,
-            'next' => 300,
-            'error' => 'AGENT_HEARTBEAT_FAILED',
-        ], $store->lastResult);
+            '/api/v1/telemetry/activate',
+            '/api/v1/telemetry/heartbeat',
+            '/api/v1/telemetry/heartbeat',
+        ], $paths);
     }
 
-    public function testConcurrentHeartbeatIsTreatedAsASuccessfulSkip(): void
+    /** 构造注入模拟 HTTP 响应和时钟的上报服务。 */
+    private function reporter(\Closure $transport): PlatformReporter
     {
-        $store = new ReporterMemoryStore($this->confirmed());
-        $client = new ReporterQueueClient([
-            new AgentHeartbeatResult(true, skipped: 'heartbeat_active'),
-        ]);
-
-        $this->reporter($this->installedLock(), $store, $client)->tick();
-
-        self::assertSame([
-            'success' => true,
-            'next' => 86400,
-            'error' => '',
-        ], $store->lastResult);
-    }
-
-    public function testActivationDelegatesToCrashSafeBootstrapAndDoesNotUseHttpTransport(): void
-    {
-        $legacy = $this->installedLock();
-        $store = new ReporterMemoryStore($this->activating());
-        $client = new ReporterQueueClient([
-            new AgentHeartbeatResult(true, ReporterMemoryStore::INSTANCE_ID, 'mbt_token', 86400),
-            new AgentHeartbeatResult(true, ReporterMemoryStore::INSTANCE_ID),
-        ]);
-
-        $this->reporter($legacy, $store, $client)->tick('backend_php');
-
-        self::assertSame('confirmed', $store->instance['activation_state']);
-        self::assertSame('mbt_token', $store->instance['token']);
-        self::assertCount(2, $client->payloads);
-        self::assertSame('', $client->payloads[0]['token']);
-        self::assertSame('mbt_token', $client->payloads[1]['token']);
-    }
-
-    private function reporter(
-        InstallLockService $legacy,
-        ReporterMemoryStore $store,
-        ReporterQueueClient $client,
-    ): PlatformReporter {
-        $payloads = new AgentHeartbeatPayloadFactory($this->versionPath, static fn(): array => []);
-        $clock = static fn(): int => 1000;
-        $bootstrap = new AgentPlatformBootstrapService($store, $client, $payloads, $legacy, $clock);
-
         return new PlatformReporter(
-            $legacy,
-            $store,
-            $client,
-            $payloads,
-            $bootstrap,
-            $clock,
-            ['reservation_interval' => 60, 'report_interval' => 86400, 'retry_interval' => 300],
+            $this->lock,
+            $transport,
+            fn (): int => $this->now,
+            static fn (): array => ['version' => '1.1.0'],
         );
-    }
-
-    private function installedLock(): InstallLockService
-    {
-        $legacy = new InstallLockService($this->lockPath);
-        $legacy->writeInstalledLock('2026-07-13 12:00:00');
-
-        return $legacy;
-    }
-
-    /** @return array<string,mixed> */
-    private function confirmed(): array
-    {
-        $instance = $this->activating();
-        $instance['activation_state'] = 'confirmed';
-        $instance['token'] = 'mbt_token';
-        $instance['activation_secret'] = '';
-        $instance['activation_secret_expires_at'] = 0;
-
-        return $instance;
-    }
-
-    /** @return array<string,mixed> */
-    private function activating(): array
-    {
-        return [
-            'schema_version' => 1,
-            'revision' => 1,
-            'instance_id' => ReporterMemoryStore::INSTANCE_ID,
-            'token' => '',
-            'activation_secret' => 'activation-proof',
-            'activation_generation' => ReporterMemoryStore::GENERATION,
-            'activation_secret_expires_at' => 1900,
-            'activation_state' => 'activating',
-            'disabled' => false,
-            'components' => [],
-            'report' => [],
-            'updated_at' => 1000,
-        ];
-    }
-}
-
-final class ReporterQueueClient implements AgentHeartbeatClient
-{
-    /** @var list<array<string,mixed>> */
-    public array $payloads = [];
-
-    /** @param list<AgentHeartbeatResult> $results */
-    public function __construct(private array $results)
-    {
-    }
-
-    public function run(array $payload): AgentHeartbeatResult
-    {
-        $this->payloads[] = $payload;
-        if ($this->results === []) {
-            throw new RuntimeException('unexpected heartbeat');
-        }
-
-        return array_shift($this->results);
-    }
-}
-
-final class ReporterMemoryStore implements AgentInstanceStateStore
-{
-    public const INSTANCE_ID = 'c6f83b5e-aadc-4a65-9c71-79a64aa22e58';
-    public const GENERATION = '550e8400-e29b-41d4-a716-446655440000';
-
-    public int $reservationCount = 0;
-
-    /** @var array{success:bool,next:int,error:string}|null */
-    public ?array $lastResult = null;
-
-    private bool $reserved = false;
-
-    /** @param array<string,mixed> $instance */
-    public function __construct(public array $instance)
-    {
-    }
-
-    public function load(): ?array
-    {
-        return $this->instance;
-    }
-
-    public function initializeFromLegacy(InstallLockService $legacy, int $now): array
-    {
-        return $this->instance;
-    }
-
-    public function reserveReportWindow(string $componentType, int $now, int $reservationSeconds): ?array
-    {
-        if ($this->reserved) {
-            return null;
-        }
-        $this->reserved = true;
-        $this->reservationCount++;
-        $this->instance['revision']++;
-        $this->instance['components'][$componentType] = $now;
-
-        return [
-            'reservation_id' => '018f5d35-3f42-7a31-a731-9e45df3356c2',
-            'reservation_revision' => $this->instance['revision'],
-            'instance' => $this->instance,
-        ];
-    }
-
-    public function recordReportResult(string $reservationId, int $reservationRevision, bool $success, int $now, int $nextReportAfterSeconds, string $errorCode = ''): bool
-    {
-        $this->lastResult = ['success' => $success, 'next' => $nextReportAfterSeconds, 'error' => $errorCode];
-
-        return true;
-    }
-
-    public function storeActivationResponse(string $generation, int $expectedRevision, string $instanceId, string $token, int $now): array
-    {
-        $this->instance['revision']++;
-        $this->instance['token'] = $token;
-        $this->instance['activation_state'] = 'confirming';
-
-        return $this->instance;
-    }
-
-    public function confirmActivation(string $generation, int $expectedRevision, int $now): array
-    {
-        $this->instance['revision']++;
-        $this->instance['activation_state'] = 'confirmed';
-        $this->instance['activation_secret'] = '';
-        $this->instance['activation_secret_expires_at'] = 0;
-
-        return $this->instance;
-    }
-
-    public function markExpiredActivationRecoveryRequired(int $now): array
-    {
-        $this->instance['revision']++;
-        $this->instance['activation_state'] = 'recovery_required';
-
-        return $this->instance;
     }
 }

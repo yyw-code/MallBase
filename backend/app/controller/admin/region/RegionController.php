@@ -4,6 +4,7 @@ declare(strict_types=1);
 namespace app\controller\admin\region;
 
 use app\service\admin\region\RegionService;
+use app\service\admin\region\StandardRegionService;
 use app\service\RegionResolverService;
 use app\validate\admin\region\RegionValidate;
 use mall_base\base\BaseController;
@@ -14,6 +15,21 @@ use mall_base\base\BaseController;
 class RegionController extends BaseController
 {
     protected string $serviceClass = RegionService::class;
+
+    /** 补齐内置行政区划，并返回新增与已有的编码数。 */
+    public function import()
+    {
+        return $this->success($this->service(StandardRegionService::class)->importMissing(), '地区导入完成');
+    }
+
+    /** 下载在指定目标库执行的标准地区补缺 SQL 附件。 */
+    public function exportSql()
+    {
+        return response($this->service(StandardRegionService::class)->exportSql(), 200, [
+            'Content-Type' => 'application/sql; charset=utf-8',
+            'Content-Disposition' => 'attachment; filename="mallbase-regions.sql"',
+        ]);
+    }
 
     public function list()
     {

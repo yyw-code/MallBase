@@ -31,7 +31,7 @@
 | [troubleshooting.md](./troubleshooting.md) | 安装、Docker、前端静态资源与运行时的故障排查 |
 | [env-files.md](./env-files.md) | 根 `.env`、Docker 开发运行配置与本地 `backend/.env` 的职责 |
 | [nginx-reverse-proxy.md](./nginx-reverse-proxy.md) | `/`、`/client/`、`/admin/`、`/client/api/`、`/admin/api/` 等路径的代理与静态托管规则 |
-| [upgrade-agent.md](./upgrade-agent.md) | 一次性升级 Agent 的职责、systemd 安装与排障 |
+| [release-build.md](./release-build.md) | 完整安装包构建与校验 |
 | [cloud-storage-upload.md](./cloud-storage-upload.md) | 本地存储、阿里云 OSS、腾讯云 COS 上传驱动配置与验证 |
 | [issues/docker-fullstack-first-run.md](./issues/docker-fullstack-first-run.md) | 方式三首次启动的密码错位、时序问题专题记录 |
 
@@ -61,7 +61,7 @@
 |------|---------|------|
 | PHP | 8.2+ | 后端运行 |
 | Swoole 扩展 | 5.0+（兼容 4.2.9+） | 高性能 HTTP 服务 |
-| Redis 扩展 (phpredis) | 5.3.4+（推荐 6.0+） | 缓存 / 会话 |
+| Redis 扩展 (phpredis) | 6.1.0+ | 缓存 / 会话 |
 | MySQL | 8.0+ | 数据库 |
 | Redis | 6.0+ | 缓存 |
 | Composer | 2.0+ | PHP 依赖管理 |

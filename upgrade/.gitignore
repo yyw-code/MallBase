@@ -1,12 +1,3 @@
-/config/
-/run/
-/jobs/
-/packages/
-/staging/
-/backups/
-/agent-private/
-!/bin/
-!/bin/mallbase-agent-linux-amd64
-!/bin/mallbase-agent-linux-arm64
-!/bin/checksums.sha256
-/bin/active/
+# 保护旧版本遗留的任务、凭证和备份文件。
+/*
+!/.gitignore

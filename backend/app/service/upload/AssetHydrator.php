@@ -12,8 +12,10 @@ class AssetHydrator
 {
     private const DECORATION_UPLOAD_FIELDS = [
         'background_image',
+        'backgroundImage',
         'icon',
         'icon_image',
+        'iconImage',
         'image',
         'selected_icon',
     ];

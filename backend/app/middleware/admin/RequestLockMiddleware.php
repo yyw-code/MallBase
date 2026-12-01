@@ -31,7 +31,7 @@ class RequestLockMiddleware
     protected bool $enable = true;
 
     /**
-     * 处理请求
+     * 处理请求并限制重复提交。
      *
      * @param Request $request
      * @param Closure $next
@@ -41,10 +41,6 @@ class RequestLockMiddleware
     public function handle(Request $request, Closure $next): Response
     {
         if (!$this->enable) {
-            return $next($request);
-        }
-        $rule = $request->rule();
-        if ($rule !== null && (($rule->getOption()['_request_lock'] ?? true) === false)) {
             return $next($request);
         }
 

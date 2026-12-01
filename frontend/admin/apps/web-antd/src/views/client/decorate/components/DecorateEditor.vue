@@ -11,13 +11,14 @@ import RichTextEditor from '#/components/rich-text-editor/index.vue';
 import Upload from '#/components/upload/index.vue';
 
 import ClientPhonePreview from '../../components/ClientPhonePreview.vue';
-import { paddingSideFields } from '../utils/useModuleSpacing';
 import {
   isFloatingPresetIcon,
   resolveFloatingMainIconUrl,
   resolveFloatingPresetIconUrl,
   resolvePreviewImageUrl,
+  toDecorationEditorImage,
 } from '../utils/previewImage';
+import { paddingSideFields } from '../utils/useModuleSpacing';
 import ModuleStylePanel from './ModuleStylePanel.vue';
 import PageLinkPicker from './PageLinkPicker.vue';
 import ProductSourcePicker from './ProductSourcePicker.vue';
@@ -1104,77 +1105,6 @@ const updateSelectedIntervalSeconds = (value: unknown) => {
 const createLocalId = (prefix: string) =>
   `${prefix}_${Date.now()}_${Math.random().toString(36).slice(2, 8)}`;
 
-const extractUploadName = (value: string) => {
-  const cleanValue = value.split('?')[0] || value;
-  const name = decodeURIComponent(cleanValue.split('/').pop() || '');
-  return name || '图片';
-};
-
-const buildUploadFullUrl = (value: unknown) => {
-  if (typeof value !== 'string' || value.length === 0) return '';
-  const previewUrl = resolvePreviewImageUrl(value);
-  if (previewUrl) return previewUrl;
-  if (/^\d+$/.test(value.trim())) return '';
-  if (/^(?:https?:|data:image|blob:)/.test(value)) return value;
-  const apiBase = import.meta.env.VITE_GLOB_API_URL || '';
-  const normalizedPath = value.startsWith('/') ? value : `/${value}`;
-  try {
-    return `${new URL(apiBase, window.location.origin).origin}${normalizedPath}`;
-  } catch {
-    return normalizedPath;
-  }
-};
-
-const normalizeUploadImageValue = (value: any, previewUrl?: unknown) => {
-  if (!value) return undefined;
-  if (typeof value === 'number') {
-    return normalizeUploadImageValue(String(value), previewUrl);
-  }
-  if (typeof value === 'string') {
-    const fullUrl =
-      typeof previewUrl === 'string' && previewUrl
-        ? previewUrl
-        : buildUploadFullUrl(value);
-    return {
-      full_url: fullUrl,
-      name: extractUploadName(fullUrl || value),
-      url: value,
-    };
-  }
-  if (typeof value === 'object') {
-    const fullUrl =
-      value.full_url ||
-      value.fullUrl ||
-      value.response?.full_url ||
-      value.response?.fullUrl ||
-      value.preview_url ||
-      value.previewUrl ||
-      value.image_full_url ||
-      value.imageFullUrl ||
-      previewUrl ||
-      '';
-    const url =
-      value.url ||
-      value.path ||
-      value.image ||
-      value.src ||
-      value.response?.url ||
-      value.asset_id ||
-      '';
-    if (!url) return undefined;
-    return {
-      ...value,
-      full_url: fullUrl || buildUploadFullUrl(String(url)),
-      name:
-        value.name ||
-        value.original_name ||
-        extractUploadName(String(fullUrl || url)),
-      url: String(url),
-    };
-  }
-  return undefined;
-};
-
 const decorateAssetBaseUrl = `${
   new URL(import.meta.env.VITE_GLOB_API_URL || '/', window.location.origin)
     .origin
@@ -1191,9 +1121,6 @@ const defaultBannerImageByIndex = [
   createDecorateAssetFile('1002', 'decorate-banner-member.png'),
   createDecorateAssetFile('1003', 'decorate-banner-home.png'),
 ];
-
-const legacyDefaultBannerIds = new Set(['6', '7', '8', '41']);
-const legacyDefaultNavIds = new Set(['15', '16', '20', '23', '40', '46', '47']);
 
 const defaultNavImageByKey: Record<
   string,
@@ -1322,20 +1249,16 @@ const getDefaultBannerItem = (index: number) => ({
   title: index % 2 === 0 ? '夏日好物限时满减' : '会员精选 每日上新',
 });
 
-const getUploadValueId = (value: any) =>
-  value && typeof value === 'object'
-    ? String(value.url || value.asset_id || '')
-    : String(value || '');
-
+/** 将旧轮播数据填入表单，保留素材 ID 及已有跳转配置。 */
 const normalizeBannerItem = (item: any, index: number) => {
-  if (typeof item === 'string') {
+  if (typeof item === 'string' || typeof item === 'number') {
     const image =
-      item.startsWith('data:image/svg') || legacyDefaultBannerIds.has(item)
+      typeof item === 'string' && item.startsWith('data:image/svg')
         ? getDefaultBannerImageValue(index)
         : item;
     return {
       id: createLocalId('banner_item'),
-      image: normalizeUploadImageValue(image),
+      image: toDecorationEditorImage(image),
       path: '',
       title: `轮播图${index + 1}`,
     };
@@ -1358,26 +1281,24 @@ const normalizeBannerItem = (item: any, index: number) => {
     target.preview_url ||
     target.previewUrl ||
     '';
-  if (!target.image) {
+  if (target.image === undefined) {
     target.image =
       target.image_id ||
       target.imageId ||
       target.image_url ||
       target.imageUrl ||
-      imagePreviewUrl ||
       target.src ||
       target.cover ||
       target.url ||
       '';
   }
   if (
-    (typeof target.image === 'string' &&
-      target.image.startsWith('data:image/svg')) ||
-    legacyDefaultBannerIds.has(getUploadValueId(target.image))
+    typeof target.image === 'string' &&
+    target.image.startsWith('data:image/svg')
   ) {
     target.image = getDefaultBannerImageValue(index);
   }
-  target.image = normalizeUploadImageValue(target.image, imagePreviewUrl);
+  target.image = toDecorationEditorImage(target.image, imagePreviewUrl);
   if (!target.path) {
     target.path =
       target.target_path ||
@@ -1444,6 +1365,7 @@ const selectedBannerItems = computed<any[]>(() =>
     : [],
 );
 
+/** 回填导航项，沿用旧字段并保留素材 ID。 */
 const normalizeNavGridItem = (item: any, index: number) => {
   const target = item && typeof item === 'object' ? item : {};
   if (!target.id) target.id = target.key || createLocalId('nav_item');
@@ -1465,24 +1387,22 @@ const normalizeNavGridItem = (item: any, index: number) => {
     target.previewUrl ||
     '';
   if (
-    (typeof target.image === 'string' &&
-      target.image.startsWith('data:image/svg')) ||
-    legacyDefaultNavIds.has(getUploadValueId(target.image))
+    typeof target.image === 'string' &&
+    target.image.startsWith('data:image/svg')
   ) {
     target.image = defaultImage || target.image;
   }
-  if (!target.image) {
+  if (target.image === undefined) {
     target.image =
       target.image_id ||
       target.imageId ||
       target.image_url ||
       target.imageUrl ||
-      imagePreviewUrl ||
       defaultImage ||
       target.icon ||
       '';
   }
-  target.image = normalizeUploadImageValue(target.image, imagePreviewUrl);
+  target.image = toDecorationEditorImage(target.image, imagePreviewUrl);
   if (!target.title) target.title = target.label || `导航${index + 1}`;
   if (!target.path) {
     target.path =
@@ -1826,7 +1746,7 @@ const normalizeProfileEntryItem = (
       typeof target.image === 'number');
   if (shouldNormalizeImage) {
     const normalizedImage =
-      normalizeUploadImageValue(imageSource) ||
+      toDecorationEditorImage(imageSource) ||
       getDefaultProfileEntryImageValue(moduleType, index);
     if (target.image !== normalizedImage) target.image = normalizedImage;
   } else if (imageRemoved) {
@@ -2668,33 +2588,7 @@ const updateProfileItemVisible = updateConfigItemVisible;
 
     <main class="preview-canvas-panel">
       <div class="panel-title">
-        <div>
-          <strong>{{ activeTypeLabel }}画布</strong>
-          <span class="panel-title__desc">
-            {{
-              activeType === 'floating'
-                ? '组件预览只展示悬浮入口本体，方便检查位置、展开和样式。'
-                : '手机预览就是编辑画布，组件可直接拖入和选中配置。'
-            }}
-          </span>
-        </div>
-        <a-space class="panel-title__actions">
-          <a-button
-            v-if="activeType === 'tabbar'"
-            :disabled="isReadonlyScheme || schemeForm.schema.length >= 5"
-            class="panel-title__add"
-            size="small"
-            type="primary"
-            @click="$emit('paletteClick', 'tabbarItem')"
-          >
-            添加导航项
-          </a-button>
-          <a-tag v-if="activeType !== 'floating'">
-            {{ schemeForm.schema.length }}
-            个模块
-          </a-tag>
-          <a-tag v-if="isReadonlyScheme">只读</a-tag>
-        </a-space>
+        <slot name="canvas-header"></slot>
       </div>
 
       <div
@@ -2848,7 +2742,20 @@ const updateProfileItemVisible = updateConfigItemVisible;
     </main>
 
     <aside class="property-panel">
-      <a-card size="small" title="属性配置">
+      <a-card
+        size="small"
+        :title="activeType === 'tabbar' ? '导航配置' : '属性配置'"
+      >
+        <template v-if="activeType === 'tabbar'" #extra>
+          <a-button
+            :disabled="isReadonlyScheme || schemeForm.schema.length >= 5"
+            size="small"
+            type="primary"
+            @click="$emit('paletteClick', 'tabbarItem')"
+          >
+            添加导航项
+          </a-button>
+        </template>
         <a-form
           v-if="activeType === 'home' || activeType === 'profile'"
           :disabled="isReadonlyScheme"
@@ -3497,10 +3404,11 @@ const updateProfileItemVisible = updateConfigItemVisible;
                       <div class="banner-item-row__image">
                         <div class="banner-item-label">图片</div>
                         <Upload
-                          v-model:value="item.image"
+                          :value="item.image"
                           :disabled="isReadonlyScheme"
                           module="client"
                           type="image"
+                          @update:value="item.image = $event ?? ''"
                         />
                       </div>
                       <div class="banner-item-row__link">
@@ -3588,12 +3496,13 @@ const updateProfileItemVisible = updateConfigItemVisible;
                     </button>
                     <div class="entry-row__image">
                       <Upload
-                        v-model:value="item.image"
+                        :value="item.image"
                         :disabled="isReadonlyScheme"
                         :max-count="1"
                         mode="both"
                         module="client_decorate"
                         type="image"
+                        @update:value="item.image = $event ?? ''"
                       />
                     </div>
                     <a-input
@@ -3690,10 +3599,11 @@ const updateProfileItemVisible = updateConfigItemVisible;
                       <div class="banner-item-row__image">
                         <div class="banner-item-label">图片</div>
                         <Upload
-                          v-model:value="item.image"
+                          :value="item.image"
                           :disabled="isReadonlyScheme"
                           module="client"
                           type="image"
+                          @update:value="item.image = $event ?? ''"
                         />
                       </div>
                       <div>

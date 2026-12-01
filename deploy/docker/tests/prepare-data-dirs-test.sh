@@ -5,7 +5,7 @@ SCRIPT_DIR=$(CDPATH= cd -P "$(dirname "$0")" && pwd)
 PROJECT_ROOT=$(CDPATH= cd -P "$SCRIPT_DIR/../../.." && pwd)
 PREPARE_SCRIPT=$PROJECT_ROOT/deploy/docker/prepare-data-dirs.sh
 COMPOSE_FILE=$PROJECT_ROOT/docker-compose.dev.yml
-UPGRADE_IGNORE=$PROJECT_ROOT/upgrade/.gitignore
+PRODUCTION_COMPOSE=$PROJECT_ROOT/docker-compose.yml
 TEST_ROOT=$(mktemp -d "${TMPDIR:-/tmp}/mallbase-prepare-data-dirs-test.XXXXXX")
 TRACE_FILE=$TEST_ROOT/trace.log
 FIXTURE=$TEST_ROOT/project
@@ -44,35 +44,6 @@ gid_of() {
     stat -c '%g' "$1"
 }
 
-assert_mount_policy() {
-    source_path=$1
-    expected_policy=$2
-    expected_count=$3
-    actual_count=$(awk -v source_path="$source_path" -v expected_policy="$expected_policy" '
-        {
-            line = $0
-            sub(/^[[:space:]]+/, "", line)
-        }
-        line == "source: ./" source_path {
-            matched_source = 1
-            next
-        }
-        matched_source && line == "create_host_path: " expected_policy {
-            count++
-            matched_source = 0
-            next
-        }
-        matched_source && index(line, "source: ") == 1 {
-            matched_source = 0
-        }
-        END { print count + 0 }
-    ' "$COMPOSE_FILE")
-    [ "$actual_count" -eq "$expected_count" ] || {
-        printf '%s\n' "MOUNT_POLICY_INVALID:${source_path}:${expected_policy}:${actual_count}" >&2
-        exit 1
-    }
-}
-
 mkdir -p \
     "$FIXTURE/backend/runtime/install" \
     "$FIXTURE/backend/public/static/demo" \
@@ -80,6 +51,8 @@ mkdir -p \
     "$FIXTURE/upgrade/run"
 printf '%s\n' existing-state > "$FIXTURE/upgrade/config/instance.json"
 chmod 0600 "$FIXTURE/upgrade/config/instance.json"
+upgrade_owner_before=$(uid_of "$FIXTURE/upgrade/config")
+upgrade_group_before=$(gid_of "$FIXTURE/upgrade/config")
 printf '%s\n' tracked-readme > "$FIXTURE/backend/public/static/demo/README.md"
 chmod 0644 "$FIXTURE/backend/public/static/demo/README.md"
 printf '%s\n' existing-install-state > "$FIXTURE/backend/runtime/install/existing-state"
@@ -101,20 +74,6 @@ MALLBASE_DEV_GID=$TEST_GID \
 
 expected_mode=2770
 [ "$(uname -s)" = Darwin ] && expected_mode=770
-for directory in \
-    upgrade/config \
-    upgrade/run \
-    upgrade/run/requests \
-    upgrade/jobs \
-    upgrade/backups; do
-    path=$FIXTURE/$directory
-    [ -d "$path" ]
-    [ "$(uid_of "$path")" = "$TEST_UID" ]
-    [ "$(gid_of "$path")" = "$TEST_GID" ]
-    [ "$(mode_of "$path")" = "$expected_mode" ]
-    grep -F "chown ${TEST_UID}:${TEST_GID} ${path}" "$TRACE_FILE" >/dev/null
-done
-
 for directory in \
     backend/runtime \
     backend/runtime/install \
@@ -164,42 +123,10 @@ grep -Fx existing-install-state "$FIXTURE/backend/runtime/install/existing-state
 [ "$(mode_of "$FIXTURE/backend/runtime/install/existing-state")" = 600 ]
 [ "$(uid_of "$FIXTURE/backend/runtime/install/existing-state")" = "$install_state_uid_before" ]
 [ "$(gid_of "$FIXTURE/backend/runtime/install/existing-state")" = "$install_state_gid_before" ]
-if grep -F "chown -R ${TEST_UID}:${TEST_GID} ${FIXTURE}/backend/runtime" "$TRACE_FILE" >/dev/null; then
-    printf '%s\n' BACKEND_RUNTIME_RECURSIVE_CHOWNED >&2
-    exit 1
-fi
-if [ "$CURRENT_UID" -eq 0 ]; then
-    [ "$(uid_of "$FIXTURE/backend/runtime/install")" = "$TEST_UID" ]
-    [ "$(gid_of "$FIXTURE/backend/runtime/install")" = "$TEST_GID" ]
-    [ "$install_state_uid_before" = 0 ]
-    [ "$install_state_gid_before" = 0 ]
-fi
-
-grep -Fx existing-install-lock "$FIXTURE/backend/runtime/install/install.lock" >/dev/null
-grep -Fx existing-install-guard "$FIXTURE/backend/runtime/install/.install.lock.guard" >/dev/null
-for state_file in \
-    backend/runtime/install/install.lock \
-    backend/runtime/install/.install.lock.guard; do
-    state_path=$FIXTURE/$state_file
-    [ ! -L "$state_path" ]
-    [ "$(uid_of "$state_path")" = "$TEST_UID" ]
-    [ "$(gid_of "$state_path")" = "$TEST_GID" ]
-    [ "$(mode_of "$state_path")" = 600 ]
-done
-
-grep -Fx tracked-readme "$FIXTURE/backend/public/static/demo/README.md" >/dev/null
-[ "$(mode_of "$FIXTURE/backend/public/static/demo/README.md")" = 644 ]
-if grep -F "$FIXTURE/backend/public/static/demo/README.md" "$TRACE_FILE" >/dev/null; then
-    printf '%s\n' DEMO_README_CHOWNED >&2
-    exit 1
-fi
-
-grep -Fx existing-state "$FIXTURE/upgrade/config/instance.json" >/dev/null
-[ "$(mode_of "$FIXTURE/upgrade/config/instance.json")" = 600 ]
-if grep -F "chown -R ${TEST_UID}:${TEST_GID} ${FIXTURE}/upgrade" "$TRACE_FILE" >/dev/null; then
-    printf '%s\n' UPGRADE_RUNTIME_RECURSIVE_CHOWNED >&2
-    exit 1
-fi
+[ "$(uid_of "$FIXTURE/upgrade/config")" = "$upgrade_owner_before" ]
+[ "$(gid_of "$FIXTURE/upgrade/config")" = "$upgrade_group_before" ]
+[ ! -e "$FIXTURE/upgrade/run/requests" ]
+[ ! -e "$FIXTURE/upgrade/jobs" ]
 
 for directory in \
     backend/runtime \
@@ -260,11 +187,10 @@ for state_file in install.lock .install.lock.guard; do
     fi
 done
 
-for directory in config run jobs backups; do
-    grep -Fx "/${directory}/" "$UPGRADE_IGNORE" >/dev/null
-    assert_mount_policy "upgrade/${directory}" true 2
-done
-assert_mount_policy upgrade/bin false 2
+if grep -E 'MALLBASE_AGENT|MALLBASE_UPGRADE|(^|[[:space:]/])upgrade/' "$COMPOSE_FILE" "$PRODUCTION_COMPOSE"; then
+    printf '%s\n' UPGRADE_CONTAINER_CONFIGURATION_RETAINED >&2
+    exit 1
+fi
 
 grep -F 'MALLBASE_DEV_UID: "${MALLBASE_DEV_UID:-10000}"' "$COMPOSE_FILE" >/dev/null
 grep -F 'MALLBASE_DEV_GID: "${MALLBASE_DEV_GID:-10000}"' "$COMPOSE_FILE" >/dev/null

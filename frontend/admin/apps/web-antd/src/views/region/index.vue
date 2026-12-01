@@ -11,7 +11,12 @@ import {
   getRegionListApi,
   updateRegionStatusApi,
 } from '#/api/region';
+import {
+  getStandardRegionsSqlApi,
+  importStandardRegionsApi,
+} from '#/api/region/standard-data';
 import { useTableCrud } from '#/composables/useTableCrud';
+import { downloadBlob } from '#/utils/download';
 
 import RegionModal from './region-modal.vue';
 
@@ -37,6 +42,7 @@ const getDefaultSearchParams = () => ({
   status: undefined as number | undefined,
 });
 const modalVisible = ref(false);
+const downloadingSql = ref(false);
 const editingItem = ref<
   null | (RegionApi.RegionItem & { path?: RegionApi.RegionItem[] })
 >(null);
@@ -72,6 +78,35 @@ const handleDeleteRegion = (record: RegionApi.RegionItem) => {
     },
   });
 };
+
+/** 确认后补入标准地区，展示实际导入数量并刷新当前列表。 */
+function confirmRegionImport() {
+  Modal.confirm({
+    title: '在线导入标准地区',
+    content: '将标准地区补入当前站点，已存在的编码保留现有设置。',
+    okText: '确认导入',
+    cancelText: '取消',
+    onOk: async () => {
+      const { existing, imported } = await importStandardRegionsApi();
+      message.success(`已新增 ${imported} 个地区，跳过 ${existing} 个已有编码`);
+      await loadData(searchParams.value);
+    },
+  });
+}
+
+/** 将标准地区脚本保存为 SQL 文件，供管理员在目标数据库手动执行。 */
+async function downloadRegionSql() {
+  downloadingSql.value = true;
+  try {
+    const sql = await getStandardRegionsSqlApi();
+    downloadBlob(
+      new Blob([sql], { type: 'application/sql;charset=utf-8' }),
+      'mallbase-regions.sql',
+    );
+  } finally {
+    downloadingSql.value = false;
+  }
+}
 
 onMounted(async () => {
   await loadData(searchParams.value);
@@ -133,6 +168,20 @@ const columns = [
       <h2 class="m-0 text-lg font-semibold">地区管理</h2>
       <div class="flex flex-wrap justify-end gap-2">
         <a-button type="primary" @click="handleCreate">新增地区</a-button>
+        <a-button
+          v-access:code="'SystemRegionImport'"
+          @click="confirmRegionImport"
+        >
+          在线导入标准地区
+        </a-button>
+        <a-button
+          v-access:code="'SystemRegionExportSql'"
+          :loading="downloadingSql"
+          title="下载脚本后在目标数据库手动执行"
+          @click="downloadRegionSql"
+        >
+          下载标准地区 SQL
+        </a-button>
         <a-button @click="() => loadData(searchParams)"> 刷新 </a-button>
       </div>
     </div>

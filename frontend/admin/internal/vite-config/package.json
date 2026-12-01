@@ -33,9 +33,7 @@
     "@jspm/generator": "catalog:",
     "archiver": "catalog:",
     "cheerio": "catalog:",
-    "get-port": "catalog:",
     "html-minifier-terser": "catalog:",
-    "nitropack": "catalog:",
     "resolve.exports": "catalog:",
     "vite-plugin-pwa": "catalog:",
     "vite-plugin-vue-devtools": "catalog:"
@@ -55,7 +53,6 @@
     "vite": "catalog:",
     "vite-plugin-compression": "catalog:",
     "vite-plugin-dts": "catalog:",
-    "vite-plugin-html": "catalog:",
-    "vite-plugin-lazy-import": "catalog:"
+    "vite-plugin-html": "catalog:"
   }
 }

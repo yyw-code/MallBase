@@ -14,6 +14,8 @@ use mall_base\service\JwtCacheService;
 use mall_base\service\JwtService;
 use app\service\sms\SmsScene;
 use app\service\sms\SmsService;
+use Symfony\Contracts\HttpClient\Exception\DecodingExceptionInterface;
+use Symfony\Contracts\HttpClient\Exception\TransportExceptionInterface;
 use think\facade\Cache;
 use think\facade\Request;
 
@@ -517,20 +519,31 @@ class WechatService extends BaseService
     // ============================================================
 
     /**
+     * 兑换小程序登录会话，保留微信错误码并隐藏上游异常中的请求凭据。
+     *
      * @return array{openid?:string, session_key?:string}
+     * @throws BusinessException 微信拒绝登录、传输失败或响应无法解析
      */
     protected function miniappCodeToSession(string $code): array
     {
         try {
             return $this->factory->miniApp()->getUtils()->codeToSession($code);
         } catch (HttpException $e) {
-            Logger::instance()->error('小程序 codeToSession 失败', ['error' => $e->getMessage()]);
-            throw new BusinessException($this->wechatApiErrorMessage($e->getMessage(), '微信登录失败,请稍后再试'));
+            $message = $this->wechatApiErrorMessage($e->getMessage(), '微信登录失败,请稍后再试');
+            Logger::instance()->error('小程序 codeToSession 失败', ['error' => $message]);
+            throw new BusinessException($message);
+        } catch (TransportExceptionInterface | DecodingExceptionInterface $e) {
+            Logger::instance()->error('小程序 codeToSession 请求失败', [
+                'code' => $e instanceof DecodingExceptionInterface ? 'WECHAT_UPSTREAM_RESPONSE_INVALID' : 'WECHAT_UPSTREAM_TRANSPORT_FAILED',
+            ]);
+            throw new BusinessException('微信登录失败,请稍后再试');
         }
     }
 
     /**
-     * 调 getuserphonenumber 兑换手机号
+     * 调用 getuserphonenumber 兑换手机号，隐藏上游异常中可能出现的 access token。
+     *
+     * @throws BusinessException 微信拒绝兑换、传输失败或响应无法解析
      */
     protected function miniappFetchPhoneNumber(string $code): string
     {
@@ -538,8 +551,14 @@ class WechatService extends BaseService
             $resp = $this->factory->miniApp()->getUtils()->getPhoneNumber($code);
             return (string) ($resp['phone_info']['purePhoneNumber'] ?? '');
         } catch (HttpException $e) {
-            Logger::instance()->error('小程序 getPhoneNumber 失败', ['error' => $e->getMessage()]);
-            throw new BusinessException($this->wechatApiErrorMessage($e->getMessage(), '获取手机号失败,请稍后再试'));
+            $message = $this->wechatApiErrorMessage($e->getMessage(), '获取手机号失败,请稍后再试');
+            Logger::instance()->error('小程序 getPhoneNumber 失败', ['error' => $message]);
+            throw new BusinessException($message);
+        } catch (TransportExceptionInterface | DecodingExceptionInterface $e) {
+            Logger::instance()->error('小程序 getPhoneNumber 请求失败', [
+                'code' => $e instanceof DecodingExceptionInterface ? 'WECHAT_UPSTREAM_RESPONSE_INVALID' : 'WECHAT_UPSTREAM_TRANSPORT_FAILED',
+            ]);
+            throw new BusinessException('获取手机号失败,请稍后再试');
         }
     }
 

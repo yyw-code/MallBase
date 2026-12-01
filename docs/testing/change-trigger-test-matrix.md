@@ -22,9 +22,7 @@
 - 运行 E2E：
   - `pnpm --dir frontend/admin run test:e2e`
 
-说明：
-- 默认 `test:e2e` 已切换为 `@vben/web-antd`（真实业务前端）。
-- 如需运行框架示例 E2E：`pnpm --dir frontend/admin run test:e2e:play`。
+`test:e2e` 运行 `@vben/web-antd` 的真实后端接口回归测试。
 
 ## 2. 变更触发测试矩阵
 
@@ -34,7 +32,6 @@
 | `backend/config/**`、`backend/route/**` | 必跑 | `composer --working-dir backend test` | 防止基础配置变更导致测试入口不可执行 |
 | `backend/composer.json`、`backend/phpunit.xml`、`backend/tests/**` | 必跑 | `composer install --working-dir backend` + `composer --working-dir backend test` | 验证依赖与测试配置一致 |
 | `frontend/admin/apps/web-antd/**` 的路由、页面、API 调用 | 必跑 | `pnpm --dir frontend/admin run test:e2e:install` + `pnpm --dir frontend/admin run test:e2e` | 验证真实业务前端与后端接口链路 |
-| `frontend/admin/playground/**` | 可选 | `pnpm --dir frontend/admin run test:e2e:play` | 验证 vben 示例功能，不作为业务回归主入口 |
 | `frontend/admin/package.json`、`frontend/admin/apps/web-antd/package.json` | 必跑 | `pnpm --dir frontend/admin run test:e2e:install` | 验证 Web-Antd E2E 脚本可用 |
 | 仅文档（`docs/**`）变更 | 可选 | 无强制；建议抽样执行后端或前端一项 | 保持 CI 成本可控 |
 

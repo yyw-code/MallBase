@@ -1,4 +1,5 @@
 <script lang="ts" setup>
+import type { CustomerServiceCatalogApi } from '#/api/client';
 import type { GoodsCategoryApi } from '#/api/goods';
 import type { SettingApi } from '#/api/setting';
 import type { FileInfo } from '#/components/upload';
@@ -15,10 +16,12 @@ import {
 
 import { message } from 'ant-design-vue';
 
+import { getCustomerServiceCatalogApi } from '#/api/client';
 import { getGoodsCategoryTreeApi } from '#/api/goods';
 import { getSettingConfigApi, saveSettingConfigApi } from '#/api/setting';
 import RichTextEditor from '#/components/rich-text-editor/index.vue';
 import Upload from '#/components/upload/index.vue';
+import { downloadBlob } from '#/utils/download';
 
 defineOptions({ name: 'ClientConfigManagement' });
 
@@ -87,8 +90,27 @@ const activeTab = ref('basic');
 const loading = ref(false);
 const saving = ref(false);
 const categoryLoading = ref(false);
+const catalogLoading = ref(false);
+const catalogLoadError = ref('');
+const customerServiceCatalog = ref<CustomerServiceCatalogApi.Catalog | null>(
+  null,
+);
 const settingsByCode = ref<Record<string, SettingApi.SettingItem>>({});
 const categoryTree = ref<GoodsCategoryApi.CategoryItem[]>([]);
+
+const catalogExportReady = computed(() =>
+  Boolean(customerServiceCatalog.value?.platform.baseUrl.trim()),
+);
+const catalogJson = computed(() =>
+  customerServiceCatalog.value
+    ? JSON.stringify(customerServiceCatalog.value, null, 2)
+    : '',
+);
+const catalogSummary = computed(() => ({
+  modules: customerServiceCatalog.value?.workbenchModules.length ?? 0,
+  resources: customerServiceCatalog.value?.resourceModels.length ?? 0,
+  tools: customerServiceCatalog.value?.connectorTools.length ?? 0,
+}));
 
 const imageValues = reactive<Record<string, FileInfo | string | undefined>>({
   client_launch_image: undefined,
@@ -419,6 +441,53 @@ async function loadCategories() {
   }
 }
 
+async function loadCustomerServiceCatalog() {
+  catalogLoading.value = true;
+  catalogLoadError.value = '';
+  customerServiceCatalog.value = null;
+  try {
+    customerServiceCatalog.value = await getCustomerServiceCatalogApi();
+  } catch (error) {
+    console.error('加载客服连接器清单失败:', error);
+    customerServiceCatalog.value = null;
+    catalogLoadError.value =
+      '客服连接器清单加载失败。请确认站点域名（site_url）已配置为安全的 HTTP/HTTPS 地址后重试。';
+  } finally {
+    catalogLoading.value = false;
+  }
+}
+
+async function copyCustomerServiceCatalog() {
+  if (!catalogExportReady.value || !catalogJson.value) {
+    message.warning('请先在系统设置中配置站点域名（site_url）');
+    return;
+  }
+
+  try {
+    await window.navigator.clipboard.writeText(catalogJson.value);
+    message.success('完整清单 JSON 已复制');
+  } catch (error) {
+    console.error('复制客服连接器清单失败:', error);
+    message.error('复制失败，请检查浏览器剪贴板权限');
+  }
+}
+
+function downloadCustomerServiceCatalog() {
+  const catalog = customerServiceCatalog.value;
+  if (!catalogExportReady.value || !catalog || !catalogJson.value) {
+    message.warning('请先在系统设置中配置站点域名（site_url）');
+    return;
+  }
+
+  const version = catalog.catalogVersion.replace(/[^A-Za-z0-9._-]/g, '-');
+  downloadBlob(
+    new Blob([`${catalogJson.value}\n`], {
+      type: 'application/json;charset=utf-8',
+    }),
+    `mallbase-customer-service-catalog-${version}.json`,
+  );
+}
+
 function fillFormFromSettings() {
   form.client_site_name = settingValue('client_site_name');
   form.client_splash_enabled = isSwitchOn(
@@ -644,6 +713,7 @@ async function saveConfig(codes?: string[]) {
 onMounted(() => {
   loadConfig();
   loadCategories();
+  loadCustomerServiceCatalog();
 });
 
 watch(contentDrawerOpen, async (open) => {
@@ -1060,6 +1130,107 @@ onBeforeUnmount(() => {
           </a-tab-pane>
 
           <a-tab-pane key="customer-service" tab="客服配置">
+            <div class="setting-block catalog-block">
+              <div class="setting-block__head catalog-block__head">
+                <div>
+                  <div class="catalog-title-row">
+                    <h3>Customer Service 完整配置清单</h3>
+                    <a-tag color="green">无密钥</a-tag>
+                  </div>
+                  <p>
+                    由 MallBase 后端按当前真实资源和连接器接口生成，可直接用于
+                    Customer Service 的 Catalog v1 导入。
+                  </p>
+                </div>
+                <div class="catalog-actions">
+                  <a-button
+                    :loading="catalogLoading"
+                    @click="loadCustomerServiceCatalog"
+                  >
+                    刷新清单
+                  </a-button>
+                  <a-button
+                    :disabled="!catalogExportReady"
+                    @click="copyCustomerServiceCatalog"
+                  >
+                    复制完整 JSON
+                  </a-button>
+                  <a-button
+                    type="primary"
+                    :disabled="!catalogExportReady"
+                    @click="downloadCustomerServiceCatalog"
+                  >
+                    下载 JSON
+                  </a-button>
+                </div>
+              </div>
+
+              <a-alert
+                v-if="catalogLoadError"
+                :message="catalogLoadError"
+                type="error"
+                show-icon
+                class="catalog-alert"
+              />
+              <a-alert
+                v-else-if="customerServiceCatalog && !catalogExportReady"
+                message="站点域名（site_url）未配置，暂不能复制或下载清单"
+                description="请先在系统设置中配置公开可访问的站点域名；清单不会从请求头推断地址。"
+                type="warning"
+                show-icon
+                class="catalog-alert"
+              />
+
+              <a-spin :spinning="catalogLoading">
+                <template v-if="customerServiceCatalog">
+                  <div class="catalog-stat-grid">
+                    <div class="catalog-stat-card">
+                      <span>资源模型</span>
+                      <strong>{{ catalogSummary.resources }}</strong>
+                    </div>
+                    <div class="catalog-stat-card">
+                      <span>连接器工具</span>
+                      <strong>{{ catalogSummary.tools }}</strong>
+                    </div>
+                    <div class="catalog-stat-card">
+                      <span>工作台模块</span>
+                      <strong>{{ catalogSummary.modules }}</strong>
+                    </div>
+                  </div>
+
+                  <a-descriptions
+                    bordered
+                    size="small"
+                    :column="{ xs: 1, sm: 1, md: 2, lg: 3 }"
+                    class="catalog-descriptions"
+                  >
+                    <a-descriptions-item label="清单版本">
+                      {{ customerServiceCatalog.catalogVersion }}
+                    </a-descriptions-item>
+                    <a-descriptions-item label="Schema">
+                      {{ customerServiceCatalog.schema }} v{{
+                        customerServiceCatalog.schemaVersion
+                      }}
+                    </a-descriptions-item>
+                    <a-descriptions-item label="认证方式">
+                      {{ customerServiceCatalog.platform.authentication }}
+                    </a-descriptions-item>
+                    <a-descriptions-item label="连接器地址" :span="3">
+                      <span
+                        :class="{
+                          'catalog-base-url--missing': !catalogExportReady,
+                        }"
+                      >
+                        {{
+                          customerServiceCatalog.platform.baseUrl || '未配置'
+                        }}
+                      </span>
+                    </a-descriptions-item>
+                  </a-descriptions>
+                </template>
+              </a-spin>
+            </div>
+
             <div class="setting-block">
               <div class="setting-block__head">
                 <h3>客服入口</h3>
@@ -1409,6 +1580,66 @@ onBeforeUnmount(() => {
   color: hsl(var(--muted-foreground));
 }
 
+.catalog-block__head {
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 16px;
+}
+
+.catalog-title-row {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+
+.catalog-actions {
+  display: flex;
+  flex-shrink: 0;
+  flex-wrap: wrap;
+  justify-content: flex-end;
+  gap: 8px;
+}
+
+.catalog-alert {
+  margin-bottom: 16px;
+}
+
+.catalog-stat-grid {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 12px;
+}
+
+.catalog-stat-card {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  min-height: 70px;
+  padding: 14px 16px;
+  background: hsl(var(--muted) / 35%);
+  border: 1px solid hsl(var(--border));
+  border-radius: 8px;
+}
+
+.catalog-stat-card span {
+  color: hsl(var(--muted-foreground));
+}
+
+.catalog-stat-card strong {
+  color: hsl(var(--primary));
+  font-size: 24px;
+  line-height: 1;
+}
+
+.catalog-descriptions {
+  margin-top: 14px;
+}
+
+.catalog-base-url--missing {
+  color: hsl(var(--destructive));
+}
+
 .switch-grid {
   display: grid;
   grid-template-columns: repeat(2, minmax(0, 1fr));
@@ -1645,6 +1876,7 @@ onBeforeUnmount(() => {
 
 @media (max-width: 768px) {
   .client-config-header,
+  .catalog-block__head,
   .switch-grid,
   .config-form-grid,
   .badge-config-layout,
@@ -1656,6 +1888,14 @@ onBeforeUnmount(() => {
 
   .client-config-header {
     display: grid;
+  }
+
+  .catalog-actions {
+    justify-content: flex-start;
+  }
+
+  .catalog-stat-grid {
+    grid-template-columns: 1fr;
   }
 
   .guarantee-row {

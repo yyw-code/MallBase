@@ -188,12 +188,12 @@ rm -f backend/runtime/install/install.lock
 [install:auto] 开始自动安装…
 [install:auto] env 来源：项目根 .env
 [install:auto] DB=mallbase@127.0.0.1:3306/mallbase Redis=127.0.0.1:6379 Admin=admin Demo=no
-[install:auto] [01/14] 进行中 校验并准备数据库：正在校验并准备数据库…
-[install:auto] [01/14] 完成 校验并准备数据库：连接成功，目标数据库为空，可以继续安装
-[install:auto] [02/14] 进行中 校验 Redis 连接：正在校验 Redis 连接…
-[install:auto] [02/14] 完成 校验 Redis 连接：连接成功，Redis DB 0 为空，可以继续安装
+[install:auto] [02/15] 进行中 校验并准备数据库：正在校验并准备数据库…
+[install:auto] [02/15] 完成 校验并准备数据库：连接成功，目标数据库为空，可以继续安装
+[install:auto] [03/15] 进行中 校验 Redis 连接：正在校验 Redis 连接…
+[install:auto] [03/15] 完成 校验 Redis 连接：连接成功，Redis DB 0 为空，可以继续安装
 ...
-[install:auto] [14/14] 完成 写入安装锁：安装锁写入完成
+[install:auto] [15/15] 完成 写入安装锁：安装锁写入完成
 [install:auto] 安装完成
 [install:auto] 基本信息：
 [install:auto] - 管理员账号：admin
@@ -204,6 +204,7 @@ rm -f backend/runtime/install/install.lock
 [install:auto] - 客户端入口：http://127.0.0.1:8080/client/
 [install:auto] - 数据库：mallbase@127.0.0.1:3306/mallbase
 [install:auto] - Redis：127.0.0.1:6379 DB 0
+[install:auto] 使用收货地址或地区运费前，请在管理后台「地区管理」在线导入地区数据，或下载地区 SQL 在本库执行。
 [install:auto] 安装完成后请尽快修改默认管理员密码。
 [install:auto] 安装完成后请重启 Swoole，让新配置和安装锁生效。
 ```
@@ -308,7 +309,7 @@ SITE_URL=http://localhost:8080
 
 ### 数据库已有表
 
-`install:auto` 不会覆盖已有业务表。请选择一个空数据库，或确认可以删除后清空旧表。
+`install:auto` 不会覆盖已有业务表。先核对报错中的目标库和现有表的来源。如果上次首装中断，需要在同一库重试，请先从安装前的备份恢复原库，确认库为空后再执行安装。安装 SQL 的固定前缀为 `mb_`，`DB_PREFIX` 缺省时由安装程序写入。
 
 ### Redis DB 已有 key
 

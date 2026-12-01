@@ -2,7 +2,6 @@ import type { Config } from 'tailwindcss';
 
 import path from 'node:path';
 
-import { addDynamicIconSelectors } from '@iconify/tailwind';
 import { getPackagesSync } from '@manypkg/get-packages';
 import typographyPlugin from '@tailwindcss/typography';
 import animate from 'tailwindcss-animate';
@@ -123,12 +122,7 @@ export default {
     ),
   ],
   darkMode: 'selector',
-  plugins: [
-    animate,
-    typographyPlugin,
-    addDynamicIconSelectors(),
-    enterAnimationPlugin,
-  ],
+  plugins: [animate, typographyPlugin, enterAnimationPlugin],
   prefix: '',
   theme: {
     container: {

@@ -1,34 +1,44 @@
 import process from 'node:process';
+import { fileURLToPath } from 'node:url';
 
 import { defineConfig } from '@vben/vite-config';
+
+import { searchForWorkspaceRoot } from 'vite';
 
 export default defineConfig(async () => {
   const backendOrigin =
     process.env.MALLBASE_BACKEND_ORIGIN ||
     process.env.MALLBASE_E2E_BACKEND_ORIGIN ||
     'http://127.0.0.1:8080';
-  const upgradeOrigin =
-    process.env.MALLBASE_UPGRADE_ORIGIN || 'http://127.0.0.1:18081';
 
   return {
     application: {},
     vite: {
       server: {
+        fs: {
+          allow: [
+            searchForWorkspaceRoot(process.cwd()),
+            fileURLToPath(
+              new URL('../../../uniapp/static/images/tabbar/', import.meta.url),
+            ),
+          ],
+        },
         proxy: {
-          '/api': {
-            changeOrigin: true,
-            rewrite: (path) => path.replace(/^\/api/, ''),
-            // mock代理目标地址
-            target: 'http://localhost:5320/api',
-            ws: true,
-          },
           '/admin/api': {
             changeOrigin: true,
             target: backendOrigin,
           },
-          '/upgrade': {
-            changeOrigin: false,
-            target: upgradeOrigin,
+          '/client/api/decorate/config': {
+            changeOrigin: true,
+            target: backendOrigin,
+          },
+          '/static/decorate/': {
+            changeOrigin: true,
+            target: backendOrigin,
+          },
+          '/uploads/': {
+            changeOrigin: true,
+            target: backendOrigin,
           },
         },
       },

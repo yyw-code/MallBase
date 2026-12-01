@@ -1,9 +1,9 @@
 <script lang="ts" setup>
 import type { FormInstance, Rule } from 'ant-design-vue/es/form';
 
-import type { ClientThemeApi } from '#/api/client';
+import type { ClientDecorateApi, ClientThemeApi } from '#/api/client';
 
-import { computed, onMounted, reactive, ref, watch } from 'vue';
+import { computed, onActivated, onMounted, reactive, ref, watch } from 'vue';
 
 import { message, Modal } from 'ant-design-vue';
 
@@ -11,6 +11,7 @@ import {
   copyClientThemeApi,
   createClientThemeApi,
   deleteClientThemeApi,
+  getActiveClientTabbarConfigApi,
   getClientThemeInfoApi,
   getClientThemeListApi,
   getClientThemeSettingApi,
@@ -211,6 +212,26 @@ const publishedThemes = computed(() =>
 );
 
 const previewThemeCards = computed(() => tableData.value);
+const previewTabbarItems = ref<ClientDecorateApi.TabbarItem[]>([]);
+let firstActivation = true;
+
+/** 读取已生效底栏，供所有主题预览共用。 */
+async function loadPreviewTabbar() {
+  try {
+    const config = await getActiveClientTabbarConfigApi();
+    const items = config?.tabbar?.schema?.items;
+    if (!Array.isArray(items)) {
+      throw new TypeError('底部导航配置格式错误');
+    }
+    const visibleItems = items.filter(
+      (item) => item && item.visible !== false && item.enabled !== false,
+    );
+    previewTabbarItems.value = visibleItems.length >= 2 ? visibleItems : [];
+  } catch {
+    previewTabbarItems.value = [];
+    message.warning('底部导航配置加载失败，预览使用默认图标');
+  }
+}
 
 const getThemeTokens = (theme?: ClientThemeApi.ThemeItem | null) => ({
   ...DEFAULT_PREVIEW_TOKENS,
@@ -490,7 +511,20 @@ const handlePreviewPageChange = (page: number, pageSize: number) => {
 };
 
 onMounted(async () => {
-  await Promise.all([loadData(searchParams.value), loadSetting()]);
+  await Promise.all([
+    loadData(searchParams.value),
+    loadSetting(),
+    loadPreviewTabbar(),
+  ]);
+});
+
+onActivated(() => {
+  // 从装修页面返回已缓存的主题页时，重新读取生效方案。
+  if (firstActivation) {
+    firstActivation = false;
+    return;
+  }
+  void loadPreviewTabbar();
 });
 </script>
 
@@ -563,6 +597,7 @@ onMounted(async () => {
                 kind="profile"
                 size="compact"
                 current-path="/pages/profile/index"
+                :tabbar-items="previewTabbarItems"
                 :theme-tokens="currentPreviewTokens"
               />
               <div class="preview-setting">
@@ -684,6 +719,7 @@ onMounted(async () => {
                   kind="home"
                   size="compact"
                   current-path="/pages/index/index"
+                  :tabbar-items="previewTabbarItems"
                   :theme-tokens="getThemeTokens(record)"
                 />
                 <div class="theme-preview-card__summary token-summary">
@@ -891,6 +927,7 @@ onMounted(async () => {
             kind="home"
             size="compact"
             current-path="/pages/index/index"
+            :tabbar-items="previewTabbarItems"
             :theme-tokens="formPreviewTokens"
           />
         </aside>

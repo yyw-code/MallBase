@@ -12,6 +12,7 @@ use app\model\goods\GoodsBrand;
 use app\model\goods\GoodsCategory;
 use app\model\goods\GoodsTag;
 use app\service\upload\AssetHydrator;
+use app\service\upload\LegacyDecorationAssets;
 use mall_base\base\BaseService;
 use mall_base\exception\BusinessException;
 
@@ -22,47 +23,6 @@ use mall_base\exception\BusinessException;
 class ClientDecorationSchemeService extends BaseService
 {
     protected string $modelClass = ClientDecorationScheme::class;
-
-    private const LEGACY_DECORATION_ASSET_MAP = [
-        '48' => 'static/decorate/decorate-banner-market.png',
-        '49' => 'static/decorate/decorate-banner-member.png',
-        '50' => 'static/decorate/decorate-banner-home.png',
-        '51' => 'static/decorate/decorate-nav-digital.png',
-        '52' => 'static/decorate/decorate-nav-beauty.png',
-        '53' => 'static/decorate/decorate-nav-fashion.png',
-        '54' => 'static/decorate/decorate-nav-home.png',
-        '55' => 'static/decorate/decorate-nav-food.png',
-        '56' => 'static/decorate/decorate-nav-sport.png',
-        '57' => 'static/decorate/decorate-cube-new.png',
-        '58' => 'static/decorate/decorate-cube-picks.png',
-        '59' => 'static/decorate/decorate-cube-member.png',
-        '60' => 'static/decorate/decorate-cube-sale.png',
-        '61' => 'static/decorate/decorate-entry-category.png',
-    ];
-
-    private const LEGACY_DECORATION_DEMO_FILE_MAP = [
-        'decorate-banner-market.png' => 'static/decorate/decorate-banner-market.png',
-        'decorate-banner-member.png' => 'static/decorate/decorate-banner-member.png',
-        'decorate-banner-home.png' => 'static/decorate/decorate-banner-home.png',
-        'decorate-nav-digital.png' => 'static/decorate/decorate-nav-digital.png',
-        'decorate-nav-beauty.png' => 'static/decorate/decorate-nav-beauty.png',
-        'decorate-nav-fashion.png' => 'static/decorate/decorate-nav-fashion.png',
-        'decorate-nav-home.png' => 'static/decorate/decorate-nav-home.png',
-        'decorate-nav-food.png' => 'static/decorate/decorate-nav-food.png',
-        'decorate-nav-sport.png' => 'static/decorate/decorate-nav-sport.png',
-        'decorate-cube-new.png' => 'static/decorate/decorate-cube-new.png',
-        'decorate-cube-picks.png' => 'static/decorate/decorate-cube-picks.png',
-        'decorate-cube-member.png' => 'static/decorate/decorate-cube-member.png',
-        'decorate-cube-sale.png' => 'static/decorate/decorate-cube-sale.png',
-        'decorate-entry-category.png' => 'static/decorate/decorate-entry-category.png',
-        'profile-order-pay.svg' => 'static/decorate/profile-order-pay.svg',
-        'profile-order-ship.svg' => 'static/decorate/profile-order-ship.svg',
-        'profile-order-receive.svg' => 'static/decorate/profile-order-receive.svg',
-        'profile-order-refund.svg' => 'static/decorate/profile-order-refund.svg',
-        'profile-service-address.svg' => 'static/decorate/profile-service-address.svg',
-        'profile-service-settings.svg' => 'static/decorate/profile-service-settings.svg',
-        'profile-service-support.svg' => 'static/decorate/profile-service-support.svg',
-    ];
 
     protected function buildListQuery(array $where)
     {
@@ -260,7 +220,7 @@ class ClientDecorationSchemeService extends BaseService
         $data['is_system'] = 0;
         $data['is_active'] = 0;
         $data['status'] = 1;
-        $data['schema'] = $this->normalizeSchemaByType((string) $data['type'], $data['schema'] ?? []);
+        $data['schema'] = $this->normalizeStoredSchema((string) $data['type'], $data['schema'] ?? []);
 
         $copy = $this->model()->create($data);
 
@@ -274,7 +234,7 @@ class ClientDecorationSchemeService extends BaseService
             throw new BusinessException('禁用方案不能启用');
         }
 
-        $schema = $this->normalizeSchemaByType((string) $scheme->type, $scheme->schema);
+        $schema = $this->normalizeStoredSchema((string) $scheme->type, $scheme->schema);
         $this->validateSchemaByType((string) $scheme->type, $schema, (string) $scheme->tabbar_mode, true);
 
         return $this->transaction(function () use ($scheme, $schema) {
@@ -461,7 +421,7 @@ class ClientDecorationSchemeService extends BaseService
             throw new BusinessException('方案类型不正确');
         }
 
-        $schema = $this->normalizeSchemaByType(
+        $schema = $this->normalizeStoredSchema(
             $type,
             $data['schema'] ?? $base['schema'] ?? $this->blankSchema($type)
         );
@@ -497,9 +457,28 @@ class ClientDecorationSchemeService extends BaseService
         };
     }
 
-    protected function normalizeSchemaByType(string $type, $schema): array
+    /**
+     * 在读写边界批量核验旧演示引用，再按类型整理方案数据。
+     *
+     * @param array<int, string>|null $legacyFiles
+     */
+    protected function normalizeStoredSchema(string $type, mixed $schema, ?array $legacyFiles = null): array
     {
         $schema = $this->normalizeJsonValue($schema);
+        if (in_array($type, [ClientDecorationScheme::TYPE_HOME, ClientDecorationScheme::TYPE_PROFILE], true)) {
+            $legacyFiles ??= app()->make(LegacyDecorationAssets::class)->resolveFiles($schema);
+        }
+
+        return $this->normalizeSchemaByType($type, $schema, $legacyFiles ?? []);
+    }
+
+    /**
+     * 按装修类型统一方案数据并替换已核验的旧演示素材。
+     *
+     * @param array<int, string> $legacyFiles
+     */
+    protected function normalizeSchemaByType(string $type, array $schema, array $legacyFiles = []): array
+    {
         $isList = array_is_list($schema);
 
         if ($type === ClientDecorationScheme::TYPE_HOME) {
@@ -513,8 +492,8 @@ class ClientDecorationSchemeService extends BaseService
             if (!isset($schema['modules']) && isset($schema['components']) && is_array($schema['components'])) {
                 $schema['modules'] = $schema['components'];
             }
-            $schema['components'] = $this->normalizeModuleListForClient($schema['components'] ?? []);
-            $schema['modules'] = $this->normalizeModuleListForClient($schema['modules'] ?? []);
+            $schema['components'] = $this->normalizeModuleListForClient($schema['components'] ?? [], $legacyFiles);
+            $schema['modules'] = $this->normalizeModuleListForClient($schema['modules'] ?? [], $legacyFiles);
         }
 
         if ($type === ClientDecorationScheme::TYPE_PROFILE) {
@@ -525,7 +504,7 @@ class ClientDecorationSchemeService extends BaseService
             if (!isset($schema['modules']) && isset($schema['components']) && is_array($schema['components'])) {
                 $schema['modules'] = $schema['components'];
             }
-            $schema['modules'] = $this->normalizeModuleListForClient($schema['modules'] ?? []);
+            $schema['modules'] = $this->normalizeModuleListForClient($schema['modules'] ?? [], $legacyFiles);
             $schema['modules'] = $this->normalizeProfileServiceMenuModules($schema['modules']);
         }
 
@@ -744,10 +723,13 @@ class ClientDecorationSchemeService extends BaseService
     }
 
     /**
+     * 将方案组件转换为客户端结构。
+     *
      * @param mixed $modules
+     * @param array<int, string> $legacyFiles
      * @return array<int, array<string, mixed>>
      */
-    protected function normalizeModuleListForClient($modules): array
+    protected function normalizeModuleListForClient($modules, array $legacyFiles): array
     {
         if (!is_array($modules)) {
             return [];
@@ -770,19 +752,19 @@ class ClientDecorationSchemeService extends BaseService
 
             $type = (string) ($item['type'] ?? $item['component'] ?? '');
             if ($type === 'banner') {
-                $props = $this->normalizeBannerProps($props);
+                $props = $this->normalizeBannerProps($props, $legacyFiles);
             }
             if ($type === 'navGrid') {
-                $props = $this->normalizeNavGridProps($props);
+                $props = $this->normalizeNavGridProps($props, $legacyFiles);
             }
             if ($type === 'imageCube') {
-                $props = $this->normalizeImageCubeProps($props);
+                $props = $this->normalizeImageCubeProps($props, $legacyFiles);
             }
             if ($type === 'entryCard') {
-                $props = $this->normalizeEntryCardProps($props);
+                $props = $this->normalizeEntryCardProps($props, $legacyFiles);
             }
             if (in_array($type, ['orderEntry', 'orderShortcut', 'serviceMenu', 'customMenu'], true)) {
-                $props = $this->normalizeProfileEntryProps($props);
+                $props = $this->normalizeProfileEntryProps($props, $legacyFiles);
             }
 
             $list[] = [
@@ -1013,10 +995,13 @@ class ClientDecorationSchemeService extends BaseService
     }
 
     /**
+     * 统一轮播图条目和旧图片引用。
+     *
      * @param array<string, mixed> $props
+     * @param array<int, string> $legacyFiles
      * @return array<string, mixed>
      */
-    protected function normalizeBannerProps(array $props): array
+    protected function normalizeBannerProps(array $props, array $legacyFiles): array
     {
         $items = $props['items'] ?? $props['list'] ?? $props['images'] ?? [];
         if (!is_array($items)) {
@@ -1025,19 +1010,14 @@ class ClientDecorationSchemeService extends BaseService
 
         $normalized = [];
         foreach (array_values($items) as $index => $item) {
-            if (is_string($item)) {
-                $image = $this->normalizeLegacyDecorationAssetValue($item);
-                if ($image !== $item) {
-                    $normalized[] = [
-                        'image' => $image,
-                        'path' => '',
-                        'title' => '轮播图' . ($index + 1),
-                    ];
-                    continue;
+            if (is_string($item) || is_int($item)) {
+                $image = LegacyDecorationAssets::replace($item, $legacyFiles);
+                if ($image === $item && ($this->isLegacySvgImage($image) || LegacyDecorationAssets::isBannerPlaceholder($image, $legacyFiles))) {
+                    $image = $this->defaultBannerImageByIndex($index);
                 }
-                $normalized[] = $this->isLegacySvgImage($item) || $this->isLegacyDefaultBannerImage($item)
+                $normalized[] = $image !== $item || is_int($image) || ctype_digit($image)
                     ? [
-                        'image' => $this->defaultBannerImageByIndex($index),
+                        'image' => $image,
                         'path' => '',
                         'title' => '轮播图' . ($index + 1),
                     ]
@@ -1049,8 +1029,8 @@ class ClientDecorationSchemeService extends BaseService
             }
             $image = $item['image'] ?? $item['url'] ?? '';
             $originalImage = $image;
-            $image = $this->normalizeLegacyDecorationAssetValue($image);
-            if ($this->isLegacySvgImage($image) || $this->isLegacyDefaultBannerImage($image)) {
+            $image = LegacyDecorationAssets::replace($image, $legacyFiles);
+            if ($this->isLegacySvgImage($image) || LegacyDecorationAssets::isBannerPlaceholder($image, $legacyFiles)) {
                 $item['image'] = $this->defaultBannerImageByIndex($index);
             } elseif ($image !== $originalImage) {
                 $item['image'] = $image;
@@ -1078,10 +1058,13 @@ class ClientDecorationSchemeService extends BaseService
     }
 
     /**
+     * 统一导航宫格的图片引用。
+     *
      * @param array<string, mixed> $props
+     * @param array<int, string> $legacyFiles
      * @return array<string, mixed>
      */
-    protected function normalizeNavGridProps(array $props): array
+    protected function normalizeNavGridProps(array $props, array $legacyFiles): array
     {
         $items = $props['items'] ?? [];
         if (!is_array($items)) {
@@ -1098,8 +1081,8 @@ class ClientDecorationSchemeService extends BaseService
                 ?? $item['full_url']
                 ?? $item['fullUrl']
                 ?? '';
-            $image = $this->normalizeLegacyDecorationAssetValue($image);
-            if ($image === '' || $image === null || $this->isLegacySvgImage($image) || $this->isLegacyDefaultNavImage($image)) {
+            $image = LegacyDecorationAssets::replace($image, $legacyFiles);
+            if ($image === '' || $image === null || $this->isLegacySvgImage($image) || LegacyDecorationAssets::isNavPlaceholder($image, $legacyFiles)) {
                 $item['image'] = $this->defaultNavImageByItem($item, '');
             } else {
                 $item['image'] = $image;
@@ -1113,10 +1096,13 @@ class ClientDecorationSchemeService extends BaseService
     }
 
     /**
+     * 统一魔方图片条目和旧图片引用。
+     *
      * @param array<string, mixed> $props
+     * @param array<int, string> $legacyFiles
      * @return array<string, mixed>
      */
-    protected function normalizeImageCubeProps(array $props): array
+    protected function normalizeImageCubeProps(array $props, array $legacyFiles): array
     {
         $items = $props['items'] ?? $props['images'] ?? $props['list'] ?? [];
         if (!is_array($items)) {
@@ -1125,9 +1111,9 @@ class ClientDecorationSchemeService extends BaseService
 
         $normalized = [];
         foreach (array_values($items) as $index => $item) {
-            if (is_string($item)) {
-                $image = $this->normalizeLegacyDecorationAssetValue($item);
-                if ($image !== $item) {
+            if (is_string($item) || is_int($item)) {
+                $image = LegacyDecorationAssets::replace($item, $legacyFiles);
+                if ($image !== $item || is_int($image) || ctype_digit($image)) {
                     $normalized[] = [
                         'image' => $image,
                         'path' => '',
@@ -1149,7 +1135,7 @@ class ClientDecorationSchemeService extends BaseService
                 ?? $item['full_url']
                 ?? $item['fullUrl']
                 ?? '';
-            $image = $this->normalizeLegacyDecorationAssetValue($originalImage);
+            $image = LegacyDecorationAssets::replace($originalImage, $legacyFiles);
             if ($this->isLegacySvgImage($image)) {
                 $item['image'] = $this->defaultCubeImageByIndex($index);
             } elseif ($image !== $originalImage) {
@@ -1167,14 +1153,17 @@ class ClientDecorationSchemeService extends BaseService
     }
 
     /**
+     * 替换入口卡片中已核验的旧演示图片。
+     *
      * @param array<string, mixed> $props
+     * @param array<int, string> $legacyFiles
      * @return array<string, mixed>
      */
-    protected function normalizeEntryCardProps(array $props): array
+    protected function normalizeEntryCardProps(array $props, array $legacyFiles): array
     {
         foreach (['icon_image', 'iconImage', 'background_image', 'backgroundImage'] as $field) {
             if (array_key_exists($field, $props)) {
-                $props[$field] = $this->normalizeLegacyDecorationAssetValue($props[$field]);
+                $props[$field] = LegacyDecorationAssets::replace($props[$field], $legacyFiles);
             }
         }
 
@@ -1182,10 +1171,13 @@ class ClientDecorationSchemeService extends BaseService
     }
 
     /**
+     * 统一个人中心入口图片。
+     *
      * @param array<string, mixed> $props
+     * @param array<int, string> $legacyFiles
      * @return array<string, mixed>
      */
-    protected function normalizeProfileEntryProps(array $props): array
+    protected function normalizeProfileEntryProps(array $props, array $legacyFiles): array
     {
         foreach (['items', 'list'] as $listField) {
             if (!isset($props[$listField]) || !is_array($props[$listField])) {
@@ -1198,7 +1190,7 @@ class ClientDecorationSchemeService extends BaseService
                 }
                 foreach (['image', 'image_url', 'imageUrl', 'icon_image', 'iconImage', 'full_url', 'fullUrl'] as $field) {
                     if (array_key_exists($field, $item)) {
-                        $item[$field] = $this->normalizeLegacyDecorationAssetValue($item[$field]);
+                        $item[$field] = LegacyDecorationAssets::replace($item[$field], $legacyFiles);
                     }
                 }
                 $items[] = $item;
@@ -1285,79 +1277,9 @@ class ClientDecorationSchemeService extends BaseService
         return $fallback;
     }
 
-    protected function normalizeLegacyDecorationAssetValue(mixed $value): mixed
-    {
-        foreach ($this->legacyDecorationAssetCandidates($value) as $candidate) {
-            $candidate = trim((string) $candidate);
-            if ($candidate === '') {
-                continue;
-            }
-            if (isset(self::LEGACY_DECORATION_ASSET_MAP[$candidate])) {
-                return self::LEGACY_DECORATION_ASSET_MAP[$candidate];
-            }
-
-            $path = str_replace('\\', '/', $candidate);
-            foreach (self::LEGACY_DECORATION_DEMO_FILE_MAP as $filename => $target) {
-                if (str_contains($path, 'static/demo/' . $filename)) {
-                    return $target;
-                }
-            }
-        }
-
-        return $value;
-    }
-
-    /**
-     * @return array<int, mixed>
-     */
-    protected function legacyDecorationAssetCandidates(mixed $value): array
-    {
-        if (is_array($value)) {
-            $candidates = [];
-            foreach ([
-                'url',
-                'asset_id',
-                'id',
-                'path',
-                'src',
-                'image',
-                'image_url',
-                'imageUrl',
-                'icon_image',
-                'iconImage',
-                'background_image',
-                'backgroundImage',
-                'full_url',
-                'fullUrl',
-                'preview_url',
-                'previewUrl',
-            ] as $field) {
-                if (isset($value[$field]) && is_scalar($value[$field])) {
-                    $candidates[] = $value[$field];
-                }
-            }
-
-            return $candidates;
-        }
-
-        return is_scalar($value) ? [$value] : [];
-    }
-
     protected function isLegacySvgImage(mixed $image): bool
     {
         return is_string($image) && str_starts_with($image, 'data:image/svg');
-    }
-
-    protected function isLegacyDefaultBannerImage(mixed $image): bool
-    {
-        $id = is_array($image) ? (string) ($image['url'] ?? $image['asset_id'] ?? '') : (string) $image;
-        return in_array($id, ['6', '7', '8', '41'], true);
-    }
-
-    protected function isLegacyDefaultNavImage(mixed $image): bool
-    {
-        $id = is_array($image) ? (string) ($image['url'] ?? $image['asset_id'] ?? '') : (string) $image;
-        return in_array($id, ['15', '16', '20', '23', '40', '46', '47'], true);
     }
 
     protected function stripRuntimePreviewFields(array $value): array
@@ -1393,15 +1315,23 @@ class ClientDecorationSchemeService extends BaseService
     }
 
     /**
+     * 批量核验方案列表中的旧演示素材，再回显各方案的图片。
+     *
      * @param array<int, array<string, mixed>> $list
      * @return array<int, array<string, mixed>>
      */
     protected function hydrateSchemeListSchemaAssets(array $list): array
     {
-        foreach ($list as &$item) {
+        $schemas = array_map(
+            fn (array $item): array => $this->normalizeJsonValue($item['schema'] ?? []),
+            $list
+        );
+        $legacyFiles = app()->make(LegacyDecorationAssets::class)->resolveFiles($schemas);
+        foreach ($list as $index => &$item) {
             $item['schema'] = $this->hydrateSchemeSchemaAssets(
                 (string) ($item['type'] ?? ''),
-                $this->normalizeJsonValue($item['schema'] ?? [])
+                $schemas[$index],
+                $legacyFiles
             );
         }
         unset($item);
@@ -1410,23 +1340,27 @@ class ClientDecorationSchemeService extends BaseService
     }
 
     /**
+     * 统一方案字段并补齐素材的预览地址。
+     *
      * @param array<string, mixed> $schema
+     * @param array<int, string>|null $legacyFiles
      * @return array<string, mixed>
      */
-    protected function hydrateSchemeSchemaAssets(string $type, array $schema): array
+    protected function hydrateSchemeSchemaAssets(string $type, array $schema, ?array $legacyFiles = null): array
     {
         /** @var AssetHydrator $hydrator */
         $hydrator = app()->make(AssetHydrator::class);
 
         return $hydrator->hydrateDecorationSchema(
-            $this->normalizeSchemaByType($type, $schema)
+            $this->normalizeStoredSchema($type, $schema, $legacyFiles)
         );
     }
 
+    /**
+     * 校验已经归一化的方案结构，以及启用时适用的发布约束。
+     */
     protected function validateSchemaByType(string $type, array $schema, string $tabbarMode, bool $strict = false): void
     {
-        $schema = $this->normalizeSchemaByType($type, $schema);
-
         if (!in_array($tabbarMode, ClientDecorationScheme::validTabbarModes(), true)) {
             throw new BusinessException('底部导航模式不正确');
         }

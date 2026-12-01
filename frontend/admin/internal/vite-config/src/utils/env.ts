@@ -63,6 +63,7 @@ async function loadEnv<T = Record<string, string>>(
   return envConfig as T;
 }
 
+/** 读取匹配的环境变量并转换成 Vite 应用插件选项。 */
 async function loadAndConvertEnv(
   match = 'VITE_',
   confFiles = getConfFiles(),
@@ -82,7 +83,6 @@ async function loadAndConvertEnv(
     VITE_COMPRESS,
     VITE_DEVTOOLS,
     VITE_INJECT_APP_LOADING,
-    VITE_NITRO_MOCK,
     VITE_PORT,
     VITE_PWA,
     VITE_VISUALIZER,
@@ -100,7 +100,6 @@ async function loadAndConvertEnv(
     compressTypes,
     devtools: getBoolean(VITE_DEVTOOLS),
     injectAppLoading: getBoolean(VITE_INJECT_APP_LOADING),
-    nitroMock: getBoolean(VITE_NITRO_MOCK),
     port: getNumber(VITE_PORT, 5173),
     pwa: getBoolean(VITE_PWA),
     visualizer: getBoolean(VITE_VISUALIZER),

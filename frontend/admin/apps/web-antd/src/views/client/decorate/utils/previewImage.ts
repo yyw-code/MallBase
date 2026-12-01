@@ -1,3 +1,7 @@
+import type { FileInfo } from '#/components/upload';
+
+import { toDecorationAssetValue } from './decorationMedia';
+
 type FloatingIconSide = 'left' | 'right';
 
 type FloatingIconItem = {
@@ -117,9 +121,46 @@ export const resolvePreviewImageUrl = (value: unknown): string => {
   return '';
 };
 
+/** 用素材引用和回显地址构造装修上传控件的 FileInfo。 */
+export function toDecorationEditorImage(
+  value: unknown,
+  previewUrl?: unknown,
+): FileInfo | undefined {
+  const reference = toDecorationAssetValue(value);
+  if (reference === '') return undefined;
+
+  const source =
+    value && typeof value === 'object'
+      ? (value as Partial<FileInfo> & Record<string, unknown>)
+      : undefined;
+  const fullUrl =
+    resolvePreviewImageUrl([
+      source?.full_url,
+      source?.fullUrl,
+      source?.preview_url,
+      source?.previewUrl,
+      source?.image_full_url,
+      source?.imageFullUrl,
+      source?.response,
+    ]) ||
+    resolvePreviewImageUrl(previewUrl) ||
+    resolvePreviewImageUrl(reference);
+  const filename = (fullUrl || String(reference))
+    .split(/[?#]/)[0]
+    ?.split('/')
+    .pop();
+
+  return {
+    asset_id: typeof reference === 'number' ? reference : undefined,
+    full_url: fullUrl,
+    name: source?.name || source?.original_name || filename || '图片',
+    url: String(reference),
+  };
+}
+
 export const getFloatingPresetIconType = (item: FloatingIconItem | null) => {
   if (!item) return '';
-  const id = String((item as Record<string, unknown> | null)?.id || '');
+  const id = String((item as null | Record<string, unknown>)?.id || '');
   const map: Record<string, string> = {
     'floating-cart': 'cart',
     'floating-home': 'home',
@@ -152,9 +193,7 @@ export const isFloatingPresetIcon = (item: FloatingIconItem | null) => {
   return getFloatingPresetIconType(item) !== '';
 };
 
-export const resolveFloatingPresetIconUrl = (
-  item: FloatingIconItem | null,
-) => {
+export const resolveFloatingPresetIconUrl = (item: FloatingIconItem | null) => {
   const type = getFloatingPresetIconType(item);
   return type ? resolveFloatingStaticIcon(`${type}.png`) : '';
 };

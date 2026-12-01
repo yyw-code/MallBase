@@ -2,21 +2,18 @@
 
 本目录是 MallBase 项目的后台管理前端，基于 [Vben Admin](https://github.com/vbenjs/vue-vben-admin)（Vue 3 + Vite + TypeScript + Ant Design Vue）构建。
 
-> 整个目录是一个 **pnpm + turbo 的 monorepo**，当前 MallBase 只使用其中的 `apps/web-antd` 应用。其他 `apps/web-ele`、`apps/web-naive`、`apps/web-antd-ele` 保留上游模板结构，**本项目不使用，也不会部署**。
+> 后台使用 pnpm workspace 和 Turbo 管理 `apps/web-antd` 及其共享依赖。
 
 ## 目录结构
 
 ```
 frontend/admin/                  ← 你现在的位置
 ├── apps/
-│   ├── web-antd/                ← ✅ 本项目实际使用的应用
-│   │   ├── src/                 ← 页面 / 布局 / store / API
-│   │   ├── .env.development     ← 开发环境变量
-│   │   ├── .env.production      ← 生产环境变量（VITE_BASE=/admin/）
-│   │   └── vite.config.mts
-│   ├── web-ele/                 ← ⚠️ 上游模板，MallBase 未使用
-│   ├── web-naive/               ← ⚠️ 上游模板，MallBase 未使用
-│   └── ...
+│   └── web-antd/                ← MallBase 管理后台
+│       ├── src/                 ← 页面 / 布局 / store / API
+│       ├── .env.development     ← 开发环境变量
+│       ├── .env.production      ← 生产环境变量（VITE_BASE=/admin/）
+│       └── vite.config.mts
 ├── packages/                    ← @vben 组件库、工具、hooks
 ├── internal/                    ← 内部构建工具
 ├── package.json                 ← workspace root，脚本入口

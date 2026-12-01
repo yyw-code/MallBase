@@ -233,7 +233,7 @@ HTTPS 场景只是在对应方案外层补充证书、监听端口和 HTTP 到 H
 ### 方式四：Docker 生产
 
 1. 先构建前端并上传到 `/var/www/mallbase/backend/public/client/` 和 `/var/www/mallbase/backend/public/admin/`
-2. 执行 `sh deploy/docker/host-preflight.sh` 准备宿主机持久目录
+2. 执行 `sudo sh deploy/docker/host-preflight.sh` 准备宿主机持久目录
 3. 再执行 `docker compose up -d --build` 启动 HTTP、Queue、Cron 三个业务角色
 4. Nginx 的 `/admin/api/`、`/install`、`/client/api/`、`/uploads/` 指向宿主机暴露的 `127.0.0.1:8080`
 5. 执行 `nginx -t && systemctl reload nginx`

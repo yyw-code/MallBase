@@ -57,7 +57,7 @@ docker compose 的变量插值仍然读取项目根目录 `.env`。Docker 后端
 
 - 应用：`APP_DEBUG` / `DEFAULT_LANG` / `CRON_ENABLE`
 - 队列：`QUEUE_CONNECTION` / `QUEUE_REDIS_*` / `SWOOLE_QUEUE_ENABLE`
-- 数据库：`DB_TYPE` / `DB_HOST` / `DB_PORT` / `DB_NAME` / `DB_USER` / `DB_PASS` / `DB_CHARSET` / `DB_PREFIX`
+- 数据库：`DB_TYPE` / `DB_HOST` / `DB_PORT` / `DB_NAME` / `DB_USER` / `DB_PASS` / `DB_CHARSET` / `DB_PREFIX`（安装 SQL 固定使用 `mb_`，缺省时安装程序自动写入）
 - Redis：`REDIS_HOST` / `REDIS_PORT` / `REDIS_PASSWORD` / `REDIS_TIMEOUT` / `REDIS_PERSISTENT` / `REDIS_CACHE_DB`
 - 缓存：`CACHE_*`
 - JWT：`JWT_SECRET` / `JWT_EXPIRE` / `JWT_REFRESH_EXPIRE`

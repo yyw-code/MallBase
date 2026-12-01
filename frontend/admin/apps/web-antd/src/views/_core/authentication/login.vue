@@ -132,12 +132,7 @@ function handleResetDemoData() {
     <AuthenticationLogin
       :form-schema="formSchema"
       :loading="authStore.loginLoading"
-      :show-code-login="false"
-      :show-forget-password="false"
-      :show-qrcode-login="false"
       :show-remember-me="false"
-      :show-third-party-login="false"
-      :show-register="false"
       :sub-title="loginSubtitle"
       :title="loginTitle"
       @submit="handleLogin"

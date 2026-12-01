@@ -997,7 +997,7 @@ final class ClientDecorationServiceContractTest extends TestCase
                     ],
                 ],
             ],
-        ]);
+        ], []);
         $modules = array_column($schema['components'], null, 'type');
 
         $this->assertSame('static/decorate/decorate-banner-market.png', $modules['banner']['props']['items'][0]['image']);
@@ -1078,7 +1078,7 @@ final class ClientDecorationServiceContractTest extends TestCase
                     ],
                 ],
             ],
-        ]);
+        ], []);
         $modules = array_column($schema['components'], null, 'type');
 
         $this->assertSame([
@@ -1093,6 +1093,49 @@ final class ClientDecorationServiceContractTest extends TestCase
             'url' => 'static/decorate/decorate-cube-new.png',
             'full_url' => '/static/decorate/decorate-cube-new.png',
         ], $modules['imageCube']['props']['items'][0]['image']);
+    }
+
+    /** 保存与客户端读取同时保留真实素材和缺少来源记录的旧素材 ID。 */
+    public function testDecorationNormalizersPreserveUploadedAndUnverifiedAssetIds(): void
+    {
+        $schema = ['components' => [
+            [
+                'type' => 'banner',
+                'props' => ['items' => [48, ['image' => 6], ['image' => 49]]],
+            ],
+            [
+                'type' => 'navGrid',
+                'props' => ['items' => [['title' => '自定义导航', 'image' => 51], ['image' => 15]]],
+            ],
+            [
+                'type' => 'imageCube',
+                'props' => ['items' => [57]],
+            ],
+        ]];
+        $resolvedFiles = [
+            6 => '',
+            15 => '',
+            48 => '',
+            49 => 'decorate-banner-member.png',
+            57 => '',
+        ];
+        $services = [
+            new \app\service\admin\client\ClientDecorationSchemeService(),
+            new \app\service\client\DecorationService(),
+        ];
+
+        foreach ($services as $service) {
+            $method = $this->schemaNormalizerMethod($service);
+            $result = $method->invoke($service, 'home', $schema, $resolvedFiles);
+            $modules = array_column($result['components'], null, 'type');
+            $bannerItems = $modules['banner']['props']['items'];
+
+            $this->assertSame(48, $bannerItems[0]['image']);
+            $this->assertSame(6, $bannerItems[1]['image']);
+            $this->assertSame('static/decorate/decorate-banner-member.png', $bannerItems[2]['image']);
+            $this->assertSame([51, 15], array_column($modules['navGrid']['props']['items'], 'image'));
+            $this->assertSame(57, $modules['imageCube']['props']['items'][0]['image']);
+        }
     }
 
     public function testDecorationProfileKeepsLegacyPageAndModuleStyleAliases(): void

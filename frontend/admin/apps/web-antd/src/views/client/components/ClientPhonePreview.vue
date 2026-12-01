@@ -10,6 +10,11 @@ import {
 
 import { IconifyIcon } from '@vben/icons';
 
+import {
+  getTabbarStaticImagePath,
+  resolveTabbarStaticImageUrl,
+} from './tabbar-preview-assets';
+
 type ModuleItem = Record<string, any>;
 type PreviewRecord = Record<string, any>;
 
@@ -578,13 +583,16 @@ const normalizedTabbarItems = computed(() => {
     items = props.tabbarItems;
   }
 
-  return items.slice(0, 5).map((item, index) => ({
-    ...item,
-    __previewIndex: index,
-    id: item.id || item.key || `preview-tabbar-${index}`,
-    path: item.path || item.pagePath || item.url || '',
-    text: item.text || item.label || item.title || '导航',
-  }));
+  return items.slice(0, 5).map((item, index) => {
+    const previewItem = {
+      ...item,
+      __previewIndex: index,
+      id: item.id || item.key || `preview-tabbar-${index}`,
+      path: item.path || item.pagePath || item.url || '',
+      text: item.text || item.label || item.title || '导航',
+    };
+    return { ...previewItem, previewIcon: getTabbarIcon(previewItem) };
+  });
 });
 
 watch(
@@ -1819,12 +1827,41 @@ function moduleIsHidden(module: ModuleItem) {
   return module.enabled === false || module.visible === false;
 }
 
+/** 解析底栏图标的当前状态，缺少可展示素材时使用小程序默认图标。 */
 function getTabbarIcon(item: ModuleItem) {
   const active = item.path === props.currentPath;
-  const icon = active
-    ? item.selected_icon || item.icon || ''
-    : item.icon || item.selected_icon || '';
-  return resolvePreviewImageValue(icon);
+  const candidates = [
+    item.icon,
+    item.icon_full_url,
+    item.iconFullUrl,
+    item.iconPath,
+    item.icon_path,
+  ];
+  if (active) {
+    candidates.unshift(
+      item.selected_icon,
+      item.selectedIcon,
+      item.selected_icon_full_url,
+      item.selectedIconFullUrl,
+      item.selectedIconPath,
+      item.selected_icon_path,
+      item.activeIcon,
+      item.active_icon,
+    );
+  }
+  for (const candidate of candidates) {
+    const value = resolvePreviewImageValue(candidate);
+    if (typeof value !== 'string') continue;
+    const bundled = resolveTabbarStaticImageUrl(value);
+    if (bundled) return bundled;
+    if (/^\/?(?:static|uploads?)\//.test(value)) {
+      return normalizePreviewImageUrl(value);
+    }
+    if (isImageLike(value) || isIconifyName(value)) return value;
+  }
+  return resolveTabbarStaticImageUrl(
+    getTabbarStaticImagePath(getTabbarIconType(item), active),
+  );
 }
 
 function getTabbarIconType(item: ModuleItem) {
@@ -1842,13 +1879,6 @@ function getTabbarIconType(item: ModuleItem) {
     return 'profile';
   }
   return 'home';
-}
-
-function tabbarIconClass(item: ModuleItem) {
-  return [
-    `tabbar-icon--${getTabbarIconType(item)}`,
-    { 'tabbar-icon--custom': Boolean(getTabbarIcon(item)) },
-  ];
 }
 
 const floatingPreviewConfig = computed(() => {
@@ -2994,14 +3024,15 @@ function handlePreviewMouseDown(index: number, event: MouseEvent) {
                 </button>
               </span>
             </span>
-            <span class="tabbar-icon" :class="tabbarIconClass(item)">
+            <span class="tabbar-icon">
               <img
-                v-if="isImageLike(getTabbarIcon(item))"
-                :src="getTabbarIcon(item)"
+                v-if="isImageLike(item.previewIcon)"
+                :src="item.previewIcon"
+                alt=""
               />
               <IconifyIcon
-                v-else-if="isIconifyName(getTabbarIcon(item))"
-                :icon="getTabbarIcon(item)"
+                v-else-if="isIconifyName(item.previewIcon)"
+                :icon="item.previewIcon"
               />
             </span>
             <small>{{ item.text }}</small>
@@ -4753,96 +4784,6 @@ function handlePreviewMouseDown(index: number, event: MouseEvent) {
 .client-phone-preview--compact .tabbar-icon {
   width: 18px;
   height: 18px;
-}
-
-.tabbar-icon:not(.tabbar-icon--custom)::before,
-.tabbar-icon:not(.tabbar-icon--custom)::after {
-  position: absolute;
-  display: block;
-  content: '';
-  box-sizing: border-box;
-}
-
-.tabbar-icon--home::before {
-  top: 8px;
-  left: 4px;
-  width: 14px;
-  height: 11px;
-  border: 1.8px solid currentColor;
-  border-top: 0;
-  border-radius: 2px 2px 3px 3px;
-}
-
-.tabbar-icon--home::after {
-  top: 3px;
-  left: 4px;
-  width: 14px;
-  height: 14px;
-  border-top: 1.8px solid currentColor;
-  border-left: 1.8px solid currentColor;
-  transform: rotate(45deg);
-  transform-origin: center;
-}
-
-.tabbar-icon--category::before {
-  inset: 3px;
-  background: radial-gradient(circle, currentColor 2px, transparent 2.7px) 0 0 /
-    8px 8px;
-}
-
-.tabbar-icon--cart::before {
-  top: 7px;
-  left: 4px;
-  width: 14px;
-  height: 12px;
-  border: 1.8px solid currentColor;
-  border-radius: 4px 4px 5px 5px;
-}
-
-.tabbar-icon--cart::after {
-  top: 3px;
-  left: 8px;
-  width: 6px;
-  height: 7px;
-  border: 1.6px solid currentColor;
-  border-bottom: 0;
-  border-radius: 8px 8px 0 0;
-}
-
-.tabbar-icon--order::before {
-  top: 3px;
-  left: 6px;
-  width: 11px;
-  height: 16px;
-  border: 1.7px solid currentColor;
-  border-radius: 2px;
-}
-
-.tabbar-icon--order::after {
-  top: 8px;
-  left: 9px;
-  width: 5px;
-  height: 7px;
-  border-top: 1.5px solid currentColor;
-  border-bottom: 1.5px solid currentColor;
-}
-
-.tabbar-icon--profile::before {
-  top: 3px;
-  left: 8px;
-  width: 7px;
-  height: 7px;
-  border-radius: 50%;
-  background: currentColor;
-}
-
-.tabbar-icon--profile::after {
-  top: 11px;
-  left: 5px;
-  width: 13px;
-  height: 8px;
-  border-radius: 8px 8px 4px 4px;
-  background: currentColor;
 }
 
 .goods-action-bar {

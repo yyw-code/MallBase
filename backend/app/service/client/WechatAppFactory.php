@@ -4,9 +4,13 @@ declare(strict_types=1);
 
 namespace app\service\client;
 
+use EasyWeChat\Kernel\HttpClient\RequestUtil;
 use EasyWeChat\MiniApp\Application as MiniAppApplication;
 use EasyWeChat\OfficialAccount\Application as OfficialAccountApplication;
 use mall_base\exception\BusinessException;
+use Swoole\Coroutine;
+use Swoole\Runtime;
+use Symfony\Component\HttpClient\NativeHttpClient;
 
 /**
  * EasyWeChat Application 工厂
@@ -22,7 +26,7 @@ class WechatAppFactory
 {
 
     /**
-     * 构造小程序 Application
+     * 构造本次请求的小程序 Application，按当前协程的 cURL 支持选择传输。
      *
      * @throws BusinessException 缺少 AppID/AppSecret
      */
@@ -32,10 +36,20 @@ class WechatAppFactory
         $appSecret = trim((string) getSystemSetting('wechat_mini_secret', ''));
         $this->assertCredentials($appId, $appSecret, '微信小程序');
 
-        return new MiniAppApplication([
+        $app = new MiniAppApplication([
             'app_id' => $appId,
             'secret' => $appSecret,
         ]);
+        if (defined('SWOOLE_HOOK_CURL') && Coroutine::getCid() > 0) {
+            $hooks = Runtime::getHookFlags();
+            $nativeCurl = defined('SWOOLE_HOOK_NATIVE_CURL') && ($hooks & SWOOLE_HOOK_NATIVE_CURL);
+            if (($hooks & SWOOLE_HOOK_CURL) && !$nativeCurl) {
+                // 模拟 cURL 缺少 HTTP/2 和 CURLOPT_SHARE。streams 保留 SDK User-Agent 与默认 TLS 校验。
+                $options = RequestUtil::formatDefaultOptions(['base_uri' => 'https://api.weixin.qq.com/']);
+                $app->setHttpClient(new NativeHttpClient($options));
+            }
+        }
+        return $app;
     }
 
     /**
