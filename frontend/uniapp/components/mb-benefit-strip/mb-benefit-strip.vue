@@ -102,10 +102,6 @@ const normalizedItems = computed(() =>
   background: rgba(245, 158, 11, 0.12);
 }
 
-.mb-benefit-strip__item--points {
-  color: #0d50d5;
-}
-
 .mb-benefit-strip__item--growth {
   color: #047857;
   background: rgba(16, 185, 129, 0.12);

@@ -26,5 +26,12 @@ function copyProjectStatic() {
 
 export default defineConfig({
   base: '/client/',
+  css: {
+    preprocessorOptions: {
+      scss: {
+        silenceDeprecations: ['legacy-js-api'],
+      },
+    },
+  },
   plugins: [uni(), copyProjectStatic()],
 })
